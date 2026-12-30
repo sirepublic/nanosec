@@ -81,12 +81,15 @@ type TodoActionInput struct {
 
 // TodoBatchInput is one batch action's arguments.
 type TodoBatchInput struct {
-	Name       string                       `json:"name"`
-	MemberIDs  []string                     `json:"member_ids"`
-	Reason     string                       `json:"reason"`
-	WorkflowID string                       `json:"workflow_id"`
-	Parameters map[string]any               `json:"parameters"`
-	Bindings   map[string]spec.AssetBinding `json:"bindings"`
+	Goal        string                       `json:"goal,omitempty"`
+	MemberRevs  map[string]int64             `json:"member_revs,omitempty"`
+	ExpectedRev *int64                       `json:"expected_rev,omitempty"`
+	Name        string                       `json:"name"`
+	MemberIDs   []string                     `json:"member_ids"`
+	Reason      string                       `json:"reason"`
+	WorkflowID  string                       `json:"workflow_id"`
+	Parameters  map[string]any               `json:"parameters"`
+	Bindings    map[string]spec.AssetBinding `json:"bindings"`
 }
 
 func (s *Service) todoClock() time.Time {

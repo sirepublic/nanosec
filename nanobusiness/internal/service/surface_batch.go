@@ -34,7 +34,7 @@ func (s *Service) SurfaceBatchCreate(ctx context.Context, agentID, orgID, buID, 
 
 // SurfaceBatchStart starts a batch from the action surface. An open batch is
 // validated first and frozen internally; a frozen one starts as it is.
-func (s *Service) SurfaceBatchStart(ctx context.Context, agentID, orgID, batchID, workflowID string, params map[string]any, bindings map[string]spec.AssetBinding) (batch *store.TodoBatch, err error) {
+func (s *Service) SurfaceBatchStart(ctx context.Context, agentID, orgID, batchID, workflowID string, params map[string]any, bindings map[string]spec.AssetBinding, goals ...string) (batch *store.TodoBatch, err error) {
 	ctx = WithOperator(ctx, orgID)
 	actor := PrincipalAgent + agentID
 	rec := store.ActionRecord{
@@ -51,7 +51,12 @@ func (s *Service) SurfaceBatchStart(ctx context.Context, agentID, orgID, batchID
 	if !s.isOperator(ctx, actor, orgID) {
 		return nil, forbiddenOperator()
 	}
+	goal := ""
+	if len(goals) > 0 {
+		goal = goals[0]
+	}
 	batch, err = s.TodoBatchAct(ctx, actor, batchID, BatchStart, TodoBatchInput{
+		Goal:       goal,
 		WorkflowID: workflowID, Parameters: params, Bindings: bindings,
 	})
 	return batch, err

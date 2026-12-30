@@ -36,7 +36,8 @@ export function hashFromSearch(search: string): string {
   const params = new URLSearchParams(search)
   const work = params.get('work')
   if (work) {
-    return `#/w/${encodeURIComponent(work)}`
+    const seq = params.get('seq')
+    return `#/w/${encodeURIComponent(work)}${seq === null ? '' : `?seq=${encodeURIComponent(seq)}`}`
   }
   const space = params.get('space')
   if (space) {
@@ -52,7 +53,8 @@ export function hashFromSearch(search: string): string {
 export function portalQueryFor(hash: string): string {
   const work = /^#\/w\/([^/?#]+)/.exec(hash) || /^#\/works\/([^/?#]+)/.exec(hash)
   if (work) {
-    return `?work=${encodeURIComponent(decode(work[1]))}`
+    const seq = new URLSearchParams(hash.split('?')[1]).get('seq')
+    return `?work=${encodeURIComponent(decode(work[1]))}${seq === null ? '' : `&seq=${encodeURIComponent(seq)}`}`
   }
   const space = /^#\/s\/([^/?#]+)(?:\/n\/([^/?#]+))?/.exec(hash)
   if (space) {

@@ -174,6 +174,7 @@ export function App({ host }: { host?: AppHost }) {
   }, [auth, refreshSpaces])
 
   const route = useMemo(() => parseRoute(hash), [hash])
+  const requestedSeq = new URLSearchParams(hash.split('?')[1]).get('seq')
 
   // "#/" means "resume where this account left off", once per page load.
   //
@@ -242,7 +243,9 @@ export function App({ host }: { host?: AppHost }) {
       />
     )
   } else if (route.name === 'work') {
-    body = <WorkRedirect workId={route.workId} locale={locale} onNavigate={navigate} />
+    body = requestedSeq === null
+      ? <WorkRedirect workId={route.workId} locale={locale} onNavigate={navigate} />
+      : <VersionView key={hash} id={route.workId} rawSeq={requestedSeq} zh={locale.startsWith('zh')} />
   } else {
     body = spaces && spaces.length === 0 ? <NoSpaces locale={locale} onCreated={refreshSpaces} navigate={navigate} /> : <Booting locale={locale} />
   }
@@ -255,6 +258,35 @@ export function App({ host }: { host?: AppHost }) {
         </div>
       )}
       {body}
+    </div>
+  )
+}
+
+function VersionView({ id, rawSeq, zh }: { id: string; rawSeq: string; zh: boolean }) {
+  const [work, setWork] = useState<Detail | null>(null)
+  const [failed, setFailed] = useState(false)
+  const seq = Number(rawSeq)
+  useEffect(() => {
+    if (!/^[1-9]\d*$/.test(rawSeq) || !Number.isSafeInteger(seq)) {
+      setFailed(true)
+      return
+    }
+    let live = true
+    void (async () => {
+      const data = await api.detail(id)
+      if (!data.versions.some((v) => v.seq === seq)) throw new Error('version unavailable')
+      if (hostToken()) await api.session()
+      if (live) setWork(data)
+    })().catch(() => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [id, seq, rawSeq])
+  if (failed) return <div role="alert" className="center-card">{zh ? '指定版本不可用，请返回任务核对。' : 'Requested version unavailable. Check the task.'}</div>
+  if (!work) return <Booting locale={zh ? 'zh' : 'en'} />
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+      <header style={{ padding: '8px 16px' }}>{work.artifact.title} · v{seq} · {zh ? '指定版本' : 'Pinned version'}</header>
+      <iframe style={{ width: '100%', flex: 1, border: 0 }} sandbox="allow-scripts" referrerPolicy="no-referrer"
+        title={`${work.artifact.title} v${seq}`} src={api.contentURL(id, seq)} />
     </div>
   )
 }
@@ -308,7 +340,7 @@ function ExpiredScreen({ hash, zh }: { hash: string; zh: boolean }) {
     route.name === 'space'
       ? `/artifacts?space=${encodeURIComponent(route.spaceId)}`
       : route.name === 'work'
-        ? `/artifacts?work=${encodeURIComponent(route.workId)}`
+        ? `/artifacts?work=${encodeURIComponent(route.workId)}${hash.includes('?seq=') ? `&seq=${encodeURIComponent(new URLSearchParams(hash.split('?')[1]).get('seq') ?? '')}` : ''}`
         : '/artifacts'
   return (
     <div className="center-card">

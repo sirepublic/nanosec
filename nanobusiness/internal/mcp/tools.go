@@ -151,6 +151,10 @@ func Tools() []Tool {
 			InputSchema: obj(map[string]any{
 				"task_id": str, "outcome": str, "assets": map[string]any{"type": "array", "items": str},
 				"comment": str, "idempotency_key": str,
+				"review_snapshot":  map[string]any{"type": "object", "description": "Echo task_get.review_snapshot when reviewing a work. Reload if the review changed."},
+				"assessment":       map[string]any{"type": "object", "description": "Required when task_get.task_spec.route applies to this outcome: {choice, reason} choosing one of route.choices. Omit for route.from or non-routed outcomes.", "properties": map[string]any{"choice": map[string]any{"type": "string"}, "reason": map[string]any{"type": "string"}}, "required": []string{"choice", "reason"}},
+				"covered_todos":    map[string]any{"type": "array", "items": str, "description": "Optional subset of todo IDs covered by a non-final task. Omit for the full batch."},
+				"delivery_results": map[string]any{"type": "array", "description": "Required only for task_get.delivery_outcomes. One result per workflow.delivery_scope member, with evidence or reason.", "items": obj(map[string]any{"todo_id": str, "result": map[string]any{"type": "string", "enum": []string{"delivered", "remaining"}}, "evidence": str}, "todo_id", "result", "evidence")},
 			}, "task_id", "outcome")},
 		{Name: "todo_list", Description: "List one unit's backlog: view=default|pending|transferred|triage, optional state/q/priority/sort/archived/page/limit; with view=default and no state, archived, done and reviewed items are omitted (state=done or state=reviewed reads them back)",
 			InputSchema: obj(map[string]any{
@@ -284,7 +288,7 @@ func ActionTools() []Tool {
 			InputSchema: obj(map[string]any{"bu_id": str, "name": str}, "bu_id", "name")},
 		{Name: "batch_start", Description: "Start a batch: an open batch is validated and frozen internally first",
 			InputSchema: obj(map[string]any{
-				"batch_id": str, "workflow_id": str,
+				"batch_id": str, "workflow_id": str, "goal": str,
 				"parameters": map[string]any{"type": "object"},
 				"bindings":   map[string]any{"type": "object", "additionalProperties": bindingSchema()},
 			}, "batch_id", "workflow_id")},

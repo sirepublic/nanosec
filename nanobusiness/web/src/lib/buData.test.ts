@@ -106,6 +106,22 @@ describe('buData', () => {
     expect(view.lastActivityAt).toBe('2026-11-28T11:30:00Z')
   })
 
+  it('toTaskView carries route and skip fields', () => {
+    const view = toTaskView({
+      task: {
+        id: 'wf1:R1', workflow_id: 'wf1', task_key: 'R1', state: 'completed', attempts: 1,
+        updated_at: NOW.toISOString(), route: 'direct', suggested_route: 'direct', route_reason: 'no design',
+        skip_reason: '',
+      },
+      task_spec: { id: 'R1', route: { outcome: 'done', choices: ['design', 'direct'], shadow: 'design' } },
+      workflow: { id: 'wf1', bu_id: 'b', workflow_id: 'prd', state: 'running', started_at: NOW.toISOString() },
+    })
+    expect(view.route).toBe('direct')
+    expect(view.routeReason).toBe('no design')
+    expect(view.routeSpec?.choices).toEqual(['design', 'direct'])
+    expect(view.routeSpec?.shadow).toBe('design')
+  })
+
   it('toInboxRow splits on actionability, not on the task state name', () => {
     const base = {
       task_id: 'wf1:R1', task_key: 'R1', title: '采集需求', bu_id: 'b', bu_name: 'B',

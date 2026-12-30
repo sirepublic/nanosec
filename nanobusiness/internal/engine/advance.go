@@ -41,6 +41,9 @@ func Advance(wf spec.Workflow, tasks map[string]TaskView, ev store.Event) []Step
 		if tr.On.Outcome != "" && tr.On.Outcome != ev.Outcome {
 			continue
 		}
+		if tr.Route != ev.Route {
+			continue
+		}
 		if tr.Activate == spec.End {
 			out = append(out, Step{Transition: tr.ID, Target: spec.End, Activate: true, End: true})
 			continue
@@ -71,6 +74,8 @@ func Advance(wf spec.Workflow, tasks map[string]TaskView, ev store.Event) []Step
 			if !step.Activate {
 				step.Reason = "waiting_join"
 			}
+		case store.TaskSkipped:
+			step.Reason = "skipped"
 		case store.TaskInProgress:
 			step.Reason = "already_claimed"
 		default:
@@ -155,6 +160,10 @@ func Replay(wf spec.Workflow, events []store.Event) map[string]string {
 		case "task.released":
 			if _, ok := states[ev.Node]; ok {
 				states[ev.Node] = store.TaskReady
+			}
+		case "task.skipped":
+			if _, ok := states[ev.Node]; ok {
+				states[ev.Node] = store.TaskSkipped
 			}
 		case "task.completed":
 			if _, ok := states[ev.Node]; ok {

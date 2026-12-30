@@ -158,6 +158,7 @@ func checkRefs(bu BusinessUnit) []problem {
 		for _, t := range w.Tasks {
 			tasks[t.ID] = true
 		}
+		out = append(out, checkRoutes(w)...)
 		ids := map[string]bool{}
 		for _, tr := range w.Transitions {
 			if tr.ID == "" || ids[tr.ID] {

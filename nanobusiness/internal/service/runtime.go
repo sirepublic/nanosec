@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,13 +83,15 @@ type StartResult struct {
 
 // TaskResult is a task plus the instance it belongs to.
 type TaskResult struct {
-	Task       *store.Task         `json:"task"`
-	Workflow   *store.Workflow     `json:"workflow"`
-	TaskSpec   *spec.Task          `json:"task_spec,omitempty"`
-	Next       map[string][]string `json:"next,omitempty"`
-	Assets     []string            `json:"assets,omitempty"`
-	AssetViews []AssetView         `json:"asset_views,omitempty"`
-	Reason     *BlockReason        `json:"reason,omitempty"`
+	Review           *store.ReviewSnapshot `json:"review_snapshot,omitempty"`
+	DeliveryOutcomes []string              `json:"delivery_outcomes,omitempty"`
+	Task             *store.Task           `json:"task"`
+	Workflow         *store.Workflow       `json:"workflow"`
+	TaskSpec         *spec.Task            `json:"task_spec,omitempty"`
+	Next             map[string][]string   `json:"next,omitempty"`
+	Assets           []string              `json:"assets,omitempty"`
+	AssetViews       []AssetView           `json:"asset_views,omitempty"`
+	Reason           *BlockReason          `json:"reason,omitempty"`
 	// AckWindowSeconds is the effective receipt window, for the console hint
 	// that used to hard-code "5 minutes".
 	AckWindowSeconds int `json:"ack_window_seconds"`
@@ -418,6 +421,10 @@ func (s *Service) PublishedVersion(ctx context.Context, orgID, buID, workflowID 
 
 // Start creates one instance of a published workflow and seeds every task.
 func (s *Service) Start(ctx context.Context, orgID, buID, workflowID, actor string, params map[string]any, bindings map[string]spec.AssetBinding, idem string) (*StartResult, error) {
+	return s.startScoped(ctx, orgID, buID, workflowID, actor, params, bindings, idem, nil)
+}
+
+func (s *Service) startScoped(ctx context.Context, orgID, buID, workflowID, actor string, params map[string]any, bindings map[string]spec.AssetBinding, idem string, scope *store.DeliveryScope) (*StartResult, error) {
 	bu, err := s.Get(ctx, orgID, buID)
 	if err != nil {
 		return nil, err
@@ -432,6 +439,9 @@ func (s *Service) Start(ctx context.Context, orgID, buID, workflowID, actor stri
 		var existing store.Workflow
 		if err := s.DB.Collection("bu_workflows").FindOne(ctx,
 			bson.M{"org_id": orgID, "idempotency_key": idem}).Decode(&existing); err == nil {
+			if scope != nil && (existing.BUID != buID || existing.WorkflowID != workflowID || existing.DeliveryScope == nil || existing.DeliveryScope.BatchID != scope.BatchID || existing.DeliveryScope.Goal != scope.Goal || !slices.Equal(existing.DeliveryScope.Members, scope.Members)) {
+				return nil, ErrConflict
+			}
 			inst, err := s.Instance(ctx, orgID, existing.ID)
 			if err != nil {
 				return nil, err
@@ -488,9 +498,16 @@ func (s *Service) Start(ctx context.Context, orgID, buID, workflowID, actor stri
 	wfdoc := &store.Workflow{
 		ID: newID("wf"), OrgID: orgID, BUID: buID, WorkflowID: workflowID,
 		VersionID: version.ID, State: "running", CreatedBy: actor, StartedAt: now,
-		IdempotencyKey: idem, Parameters: params, AssetBindings: effective,
+		IdempotencyKey: idem, Parameters: params, AssetBindings: effective, DeliveryScope: scope,
+	}
+	// Racing starts of a frozen batch must contend on the same unique key.
+	if scope != nil {
+		wfdoc.ID = "wf_" + scope.BatchID
 	}
 	if _, err := s.DB.Collection("bu_workflows").InsertOne(ctx, wfdoc); err != nil {
+		if scope != nil && mongo.IsDuplicateKeyError(err) {
+			return nil, ErrConflict
+		}
 		return nil, err
 	}
 	start := startTasks(wf)
@@ -595,6 +612,9 @@ func (s *Service) RetryWorkflow(ctx context.Context, orgID, id, actor, idem stri
 	case "failed", "cancelled":
 	default:
 		return nil, fmt.Errorf("%w: instance is %s", ErrConflict, wf.State)
+	}
+	if wf.DeliveryScope != nil {
+		return nil, fmt.Errorf("%w: restart this delivery from its schedulable todos", ErrConflict)
 	}
 	res, err := s.Start(ctx, orgID, wf.BUID, wf.WorkflowID, actor, wf.Parameters, wf.AssetBindings, idem)
 	if err != nil {
@@ -865,7 +885,11 @@ func (s *Service) TaskDetail(ctx context.Context, orgID, taskID string) (*TaskRe
 		return nil, ErrNotFound
 	}
 	res := &TaskResult{Task: t, Workflow: wf, AckWindowSeconds: int(s.ackLease() / time.Second)}
-	if revs, err := s.revisions(ctx, wf.ID); err == nil {
+	revs, err := s.revisions(ctx, wf.ID)
+	if err != nil {
+		return nil, err
+	}
+	{
 		latest := map[string]AssetView{}
 		for _, r := range revs {
 			cur, ok := latest[r.Asset]
@@ -883,7 +907,15 @@ func (s *Service) TaskDetail(ctx context.Context, orgID, taskID string) (*TaskRe
 	}
 	if def, wfSpec, err := s.taskDefinition(ctx, wf, t.Key); err == nil {
 		res.TaskSpec = def
+		works := reviewWorks(wf, t, def, revs)
+		if r := lastRound(t); r != nil && t.State == store.TaskCompleted && len(r.Reviewed) > 0 {
+			works = r.Reviewed
+		}
+		if len(works) > 0 || def.Preset == "review" {
+			res.Review = &store.ReviewSnapshot{TaskID: t.ID, Round: max(1, len(t.Rounds)), Works: works}
+		}
 		res.Next = nextOutcomes(wfSpec, t.Key)
+		res.DeliveryOutcomes = deliveryOutcomes(wf, wfSpec, t.Key)
 		if facts, ferr := s.factsFor(ctx, wf); ferr == nil {
 			res.Reason = ReasonFor(t, def, wfSpec, facts, s.Now())
 		}
@@ -937,6 +969,14 @@ func (s *Service) Ack(ctx context.Context, orgID, taskID, actor string) (*TaskRe
 // declared writes must all be delivered, and a read-only locator cannot be a
 // write target.
 func (s *Service) SubmitTask(ctx context.Context, orgID, taskID, actor, outcome string, assets []string, comment, idem string) (*TaskResult, error) {
+	return s.SubmitDelivery(ctx, orgID, taskID, actor, outcome, assets, comment, idem, nil, nil, nil)
+}
+
+func (s *Service) SubmitDelivery(ctx context.Context, orgID, taskID, actor, outcome string, assets []string, comment, idem string, results []store.DeliveryResult, covered []string, snapshots ...*store.ReviewSnapshot) (*TaskResult, error) {
+	return s.SubmitAssessed(ctx, orgID, taskID, actor, outcome, assets, comment, idem, results, covered, nil, snapshots...)
+}
+
+func (s *Service) SubmitAssessed(ctx context.Context, orgID, taskID, actor, outcome string, assets []string, comment, idem string, results []store.DeliveryResult, covered []string, assessment *Assessment, snapshots ...*store.ReviewSnapshot) (*TaskResult, error) {
 	t, ok := s.Store.LoadTask(taskID)
 	if !ok {
 		return nil, ErrNotFound
@@ -955,8 +995,17 @@ func (s *Service) SubmitTask(ctx context.Context, orgID, taskID, actor, outcome 
 		return nil, err
 	}
 	if t.State == store.TaskCompleted {
-		if t.Outcome != outcome {
+		last := lastRound(t)
+		var submittedReview *store.ReviewSnapshot
+		if len(snapshots) > 0 {
+			submittedReview = snapshots[0]
+		}
+		sameReview := def.Preset != "review" || (last != nil && last.Reviewer == actor && last.Comment == strings.TrimSpace(comment) && submittedReview != nil && submittedReview.TaskID == taskID && submittedReview.Round == max(1, len(t.Rounds)) && slices.Equal(last.Reviewed, submittedReview.Works))
+		if t.Outcome != outcome || !slices.Equal(t.DeliveryResults, results) || !slices.Equal(t.CoveredTodos, covered) || !sameReview {
 			return nil, ErrConflict
+		}
+		if err := s.replayRoute(wf, wfSpec, t, outcome, assessment); err != nil {
+			return nil, err
 		}
 		return s.TaskDetail(ctx, orgID, taskID)
 	}
@@ -972,6 +1021,40 @@ func (s *Service) SubmitTask(ctx context.Context, orgID, taskID, actor, outcome 
 	}
 	if !allowedOutcome(def.Preset, outcome) {
 		return nil, fmt.Errorf("%w: %s", ErrBadOutcome, outcome)
+	}
+	decision, err := s.resolveAssessment(wf, wfSpec, t.Key, outcome, assessment)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkCoverage(wf, covered, len(results) > 0); err != nil {
+		return nil, err
+	}
+	if err := checkDeliveryResults(wf, wfSpec, t.Key, outcome, results); err != nil {
+		return nil, err
+	}
+	var reviewed []store.ReviewWork
+	if def.Preset == "review" {
+		var expected *store.ReviewSnapshot
+		if len(snapshots) > 0 {
+			expected = snapshots[0]
+		}
+		revs, err := s.revisions(ctx, wf.ID)
+		if err != nil {
+			return nil, err
+		}
+		reviewed = reviewWorks(wf, t, def, revs)
+		if expected != nil && expected.TaskID != taskID {
+			return nil, ErrConflict
+		}
+		if outcome == store.OutcomeApproved && (expected == nil || expected.TaskID != taskID) {
+			return nil, ErrConflict
+		}
+		if err := validateReview(reviewed, expected, max(1, len(t.Rounds)), outcome); err != nil {
+			return nil, err
+		}
+		if outcome == store.OutcomeRevise && strings.HasPrefix(actor, PrincipalUser) && strings.TrimSpace(comment) == "" {
+			return nil, fmt.Errorf("%w: revision reason required", ErrBadBody)
+		}
 	}
 	if err := s.checkWrites(wf, def, assets); err != nil {
 		return nil, err
@@ -994,11 +1077,20 @@ func (s *Service) SubmitTask(ctx context.Context, orgID, taskID, actor, outcome 
 	if err := s.Store.UpdateTask(taskID, t.State, t.Seq, func(cur *store.Task) {
 		cur.State = store.TaskCompleted
 		cur.Outcome = outcome
+		cur.Route, cur.SuggestedRoute, cur.RouteReason = decision.actual, decision.suggested, decision.reason
+		cur.DeliveryResults = slices.Clone(results)
+		cur.CoveredTodos = slices.Clone(covered)
 		cur.LeaseUntil = nil
 		cur.LastActivityAt = &now
 		if r := lastRound(cur); r != nil {
 			r.DeliveredAt = &now
 			r.Outcome = outcome
+			r.CoveredTodos = slices.Clone(covered)
+			if def.Preset == "review" {
+				r.Comment = strings.TrimSpace(comment)
+				r.Reviewed = reviewed
+				r.Reviewer = actor
+			}
 		}
 		cur.UpdatedAt = now
 	}); err != nil {
@@ -1010,7 +1102,7 @@ func (s *Service) SubmitTask(ctx context.Context, orgID, taskID, actor, outcome 
 	// The ledger row is what the state machine is driven with, actor included:
 	// a re-opened task records who sent it back, and that answer only exists on
 	// this event.
-	done, err := s.emit(ctx, orgID, wf, "task.completed", t.Key, outcome, taskID, actor)
+	done, err := s.emitRouted(ctx, orgID, wf, "task.completed", t.Key, outcome, taskID, actor, decision.actual, decision.suggested, decision.reason)
 	if err != nil {
 		return nil, err
 	}
@@ -1462,6 +1554,9 @@ func (s *Service) Subscribe(ctx context.Context, orgID, eventType, target string
 // --- internals ---
 
 func (s *Service) emit(ctx context.Context, orgID string, wf *store.Workflow, evType, node, outcome, cause, actor string) (*store.Event, error) {
+	return s.emitRouted(ctx, orgID, wf, evType, node, outcome, cause, actor, "", "", "")
+}
+func (s *Service) emitRouted(ctx context.Context, orgID string, wf *store.Workflow, evType, node, outcome, cause, actor, route, suggested, reason string) (*store.Event, error) {
 	dedupe := strconv.FormatInt(s.Now().UnixNano(), 10)
 	// An intent verdict is a statement about the instance, not a repeatable
 	// occurrence: re-evaluating the same blocked instance must not append the
@@ -1471,7 +1566,7 @@ func (s *Service) emit(ctx context.Context, orgID string, wf *store.Workflow, ev
 	}
 	ev := store.Event{
 		OrgID: orgID, WorkflowID: wf.ID, Type: evType, Node: node, Outcome: outcome,
-		Cause: cause, Actor: actor, Dedupe: dedupe,
+		Cause: cause, Actor: actor, Dedupe: dedupe, Route: route, SuggestedRoute: suggested, RouteReason: reason,
 	}
 	got, created, err := s.Store.AppendEvent(ev)
 	if err != nil {
@@ -1496,9 +1591,14 @@ func (s *Service) applyEvent(ctx context.Context, orgID string, wf *store.Workfl
 		}
 		views[t.Key] = engine.TaskView{State: t.State, Arrivals: t.Arrivals, Join: join}
 	}
+	if ev.Type == "task.completed" {
+		if err := s.skipRoute(ctx, wf, wfSpec, ev); err != nil {
+			return err
+		}
+	}
 	for _, step := range engine.Advance(wfSpec, views, ev) {
 		if step.End {
-			if err := s.completeWorkflow(ctx, orgID, wf); err != nil {
+			if err := s.completeWorkflow(ctx, orgID, wf, ev.Outcome, wf.ID+":"+ev.Node); err != nil {
 				return err
 			}
 			continue
@@ -1515,6 +1615,14 @@ func (s *Service) applyEvent(ctx context.Context, orgID string, wf *store.Workfl
 // the ledger.
 func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflow, step engine.Step, ev store.Event) error {
 	targetID := wf.ID + ":" + step.Target
+	var feedback string
+	if ev.Outcome == store.OutcomeRevise || ev.Outcome == store.OutcomeRejected {
+		if source, ok := s.Store.LoadTask(wf.ID + ":" + ev.Node); ok {
+			if r := lastRound(source); r != nil && r.Outcome == ev.Outcome {
+				feedback = r.Comment
+			}
+		}
+	}
 	// An unreadable definition must not invent a cap: a failed read means "no
 	// limit", never "limit 0".
 	def, _, derr := s.taskDefinition(ctx, wf, step.Target)
@@ -1560,6 +1668,10 @@ func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflo
 					// just sent back, which is what the person is looking at.
 				}
 			}
+			if cur.State == store.TaskSkipped && step.Activate {
+				braked = true
+				return
+			}
 			if cur.State == store.TaskReady && !rework {
 				cur.UpdatedAt = now
 				return
@@ -1568,7 +1680,12 @@ func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflo
 				// The round that was sent back is over: its ack time and verdict
 				// must not leak into the new one.
 				cur.AckedAt, cur.Stalled, cur.Outcome = nil, false, ""
+				cur.CoveredTodos, cur.DeliveryResults = nil, nil
+				cur.Route, cur.SuggestedRoute, cur.RouteReason = "", "", ""
 				appendRound(cur, ev.Actor, now)
+			}
+			if r := lastRound(cur); r != nil {
+				r.Feedback = feedback
 			}
 			cur.AwaitingCause, cur.AwaitingBy, cur.AwaitingAt = "", "", nil
 			cur.State = store.TaskReady
@@ -1616,7 +1733,7 @@ func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflo
 	return ErrConflict
 }
 
-func (s *Service) completeWorkflow(ctx context.Context, orgID string, wf *store.Workflow) error {
+func (s *Service) completeWorkflow(ctx context.Context, orgID string, wf *store.Workflow, outcome, taskID string) error {
 	cur, ok := s.Store.LoadWorkflow(wf.ID)
 	if !ok {
 		return ErrNotFound
@@ -1624,9 +1741,8 @@ func (s *Service) completeWorkflow(ctx context.Context, orgID string, wf *store.
 	if cur.State == "completed" {
 		return nil
 	}
-	// The graph is the goal: reaching $end means every approval the definition
-	// asked for already happened. There is no second judgement here.
-	if err := s.Store.CompleteWorkflow(wf.ID); err != nil && !errors.Is(err, store.ErrConflict) {
+	// Reaching the end closes the graph, not necessarily every todo.
+	if err := s.Store.CompleteWorkflow(wf.ID, outcome, taskID); err != nil {
 		return err
 	}
 	if _, err := s.emit(ctx, orgID, wf, "workflow.completed", "", "", "engine", "engine"); err != nil {
@@ -1868,6 +1984,9 @@ func (s *Service) schemaHint(ctx context.Context, orgID string, wf *store.Workfl
 }
 
 func (s *Service) revisions(ctx context.Context, workflowID string) ([]AssetRevision, error) {
+	if s.revisionsFn != nil {
+		return s.revisionsFn(ctx, workflowID)
+	}
 	if s.DB == nil {
 		return nil, nil
 	}

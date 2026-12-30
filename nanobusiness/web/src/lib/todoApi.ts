@@ -95,12 +95,15 @@ export type ApiStats = {
 export type ApiMember = { principal: string; is_owner: boolean; is_triage: boolean; role: string; added_by?: string; added_at?: string }
 
 export type ApiBatch = {
+  rev?: number
   id: string
   org_id: string
   bu_id: string
   name: string
   state: string
-  members?: Array<{ id: string; number: number; title?: string }>
+  members?: import('./delivery').DeliveryMember[]
+  goal?: string
+  results?: import('./delivery').DeliveryResult[]
   frozen_at?: string
   started_at?: string
   settled_at?: string

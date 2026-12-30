@@ -6,6 +6,7 @@ import { TodoActionBar } from './TodoActionBar'
 import { TransferDialog, needsForm } from './TransferDialog'
 import { EvidenceList } from './EvidenceList'
 import { canEdit } from '../../lib/todoEvidence'
+import { deliveryHistory } from '../../lib/delivery'
 import { DeliverDialog } from './DeliverDialog'
 import { SelectField, NONE_VALUE, type UiKit } from '../SelectField'
 
@@ -22,7 +23,8 @@ type Props = {
   // management page and the workbench partition both use this one component
   // (FR-23, AC-48).
   batches?: ApiBatch[]
-  deliverCandidates?: ApiTodo[]
+  onViewRun: (id: string) => void
+  onResumeBatch: (id: string) => void
   onDeliver?: (name: string, memberIds: string[]) => void
   t: (key: string, options?: Record<string, unknown>) => string
 }
@@ -57,7 +59,7 @@ function LongBlock({ field, label, value }: { field: string; label: string; valu
   )
 }
 
-export function TodoDetail({ ui, todo, changes, busy, onClose, onAct, onEdit, onDelete, batches, deliverCandidates, onDeliver, t }: Props) {
+export function TodoDetail({ ui, todo, changes, busy, onClose, onAct, onEdit, onDelete, batches, onDeliver, onViewRun, onResumeBatch, t }: Props) {
   const [asking, setAsking] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [delivering, setDelivering] = useState(false)
@@ -65,6 +67,7 @@ export function TodoDetail({ ui, todo, changes, busy, onClose, onAct, onEdit, on
   const [problem, setProblem] = useState(todo.problem)
   const [details, setDetails] = useState(todo.details ?? '')
   const [priority, setPriority] = useState(todo.priority ?? '')
+  const attempts = deliveryHistory(changes)
   const blocked = deliverBlocked(todo)
   const batchLabel = todo.batch_id ? batchName(batches, todo.batch_id, t) : ''
   const canDeliver = Boolean(onDeliver) && todo.role === 'owner'
@@ -138,6 +141,33 @@ export function TodoDetail({ ui, todo, changes, busy, onClose, onAct, onEdit, on
         {todo.delivery ? <Field label={t('bu.todo.field.instance')} value={todo.delivery.instance_id} /> : null}
       </dl>
 
+      {attempts.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="font-medium">{t('bu.todo.deliver.attempts')}</h3>
+          {attempts.map((row) => (
+            <div key={row.instance} className="space-y-1 break-words rounded border p-2 text-sm">
+              <div>{formatWhen(row.started)} · {t(`bu.todo.deliver.${row.result ?? 'running'}`)}</div>
+              {row.ended && <p className="text-xs text-muted-foreground">{row.workflow} · {formatWhen(row.ended)}</p>}
+              {row.goal && <p>{row.goal}</p>}
+              {row.evidence && <p className="whitespace-pre-wrap">{row.evidence}</p>}
+              <button type="button" className="text-primary" onClick={() => onViewRun(row.instance)}>
+                {t('bu.todo.deliver.view')} · {row.instance}
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+      {todo.delivery?.instance_id && !attempts.some((row) => row.instance === todo.delivery?.instance_id) && (
+        <button type="button" className="text-sm text-primary" onClick={() => onViewRun(todo.delivery!.instance_id)}>
+          {t('bu.todo.deliver.view')}
+        </button>
+      )}
+      {canDeliver && blocked === 'batch' && todo.batch_id && (
+        <button type="button" className="text-sm text-primary" onClick={() => onResumeBatch(todo.batch_id!)}>
+          {t('bu.todo.deliver.resume')}
+        </button>
+      )}
+
       {todo.merged_from && todo.merged_from.length > 0 ? (
         <section>
           <h3 className="text-sm font-medium">{t('bu.todo.field.mergedFrom')}</h3>
@@ -200,7 +230,7 @@ export function TodoDetail({ ui, todo, changes, busy, onClose, onAct, onEdit, on
           {delivering && !blocked ? (
             <DeliverDialog
               todo={todo}
-              candidates={deliverCandidates ?? []}
+              key={todo.id}
               busy={busy}
               onCancel={() => setDelivering(false)}
               onSubmit={(name, memberIds) => {

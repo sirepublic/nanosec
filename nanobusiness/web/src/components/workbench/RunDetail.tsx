@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import type { PinnedWork } from '../../lib/reviewWork'
 import type { PanelContext } from '../../contract'
 import type { InstanceData, InstanceTask } from '../../lib/buApi'
 import { timeText } from '../../lib/buData'
@@ -31,6 +33,7 @@ export function RunDetail({
   ctx, ui, run, instance, tasks, titleByKey, current, activeTask, onPickTask, onChanged, t,
 }: Props) {
   const { Badge } = ui
+  const [pin, setPin] = useState<PinnedWork | null>(null)
   const badge = runBadge(run)
   const none = t('bu.task.none')
   const history = isHistory(run.state)
@@ -40,6 +43,7 @@ export function RunDetail({
     return text === '—' ? none : text
   }
   const currentName = current ? (titleByKey.get(current.key) || current.key) : none
+  const activeRunTask = tasks.find((task) => task.id === activeTask)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div data-run-scroll="" className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -95,8 +99,9 @@ export function RunDetail({
           />
         </section>
         <section data-run-task-detail="">
-          {activeTask ? (
-            <TaskDetail ctx={ctx} taskId={activeTask} variant="workbench" onChanged={onChanged} />
+          {activeRunTask ? (
+            <TaskDetail key={activeTask} ctx={ctx} taskId={activeTask} variant="workbench" onChanged={onChanged}
+              pin={pin} onPin={setPin} />
           ) : (
             <div data-run-no-task="" className="p-4 text-xs text-muted-foreground">{t('bu.panel.run.pickTask')}</div>
           )}

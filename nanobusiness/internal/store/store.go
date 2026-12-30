@@ -352,7 +352,7 @@ func (s *Store) UpdateTask(id, expectState string, expectSeq int64, mutate func(
 
 // CompleteWorkflow closes an instance. It is CAS on the current state so two
 // workers cannot both write the ending.
-func (s *Store) CompleteWorkflow(id string) error {
+func (s *Store) CompleteWorkflow(id, outcome, taskID string) error {
 	w, ok := s.p.LoadWorkflow(id)
 	if !ok {
 		return ErrNotFound
@@ -363,7 +363,7 @@ func (s *Store) CompleteWorkflow(id string) error {
 	now := s.now()
 	// The port has no workflow CAS; the in-memory one is single-threaded by
 	// mutex and the Mongo implementation will use the same filter shape.
-	return s.p.CompleteWorkflow(id, w.Seq, now)
+	return s.p.CompleteWorkflow(id, w.Seq, now, outcome, taskID)
 }
 
 // Events lists the ledger in insertion order, for the CLI and replay checks.

@@ -292,3 +292,181 @@ func TestTodoSettle_LeavesLiveRunsAlone(t *testing.T) {
 		t.Fatalf("a failed run left the member %s", member.Status)
 	}
 }
+
+func TestDeliveryOwnerStartsOpenAfterValidation(t *testing.T) {
+	f := newTodoFixture(t)
+	ctx := context.Background()
+	v := f.schedulable(t, "u:a", "u:a", "bu1", "scope")
+	b := f.batchWith(t, "u:a", "u:a", "bu1", v)
+	in := TodoBatchInput{WorkflowID: "delivery"}
+	f.missingBindings = []string{"request"}
+	_, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, in)
+	if p, ok := asProblem(err); !ok || p.Code != "bindings_missing" {
+		t.Fatalf("invalid start: %v", err)
+	}
+	fresh, _ := f.repo.LoadBatch(ctx, b.ID)
+	if fresh.State != "open" || f.startCalls != 0 {
+		t.Fatal("bad input froze batch")
+	}
+	f.missingBindings = nil
+	started, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, in)
+	if err != nil || started.FrozenAt == nil || started.InstanceID == "" {
+		t.Fatalf("start: %+v %v", started, err)
+	}
+}
+
+func TestDeliveryCancelledMemberCanJoinNewBatch(t *testing.T) {
+	f := newTodoFixture(t)
+	ctx := context.Background()
+	v := f.schedulable(t, "u:a", "u:a", "bu1", "retry")
+	b := f.batchWith(t, "u:a", "u:a", "bu1", v)
+	_, _ = f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchFreeze, TodoBatchInput{})
+	started, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, TodoBatchInput{WorkflowID: "delivery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.instances[started.InstanceID] = "cancelled"
+	f.svc.sweepTodos(ctx)
+	got, _ := f.repo.Load(ctx, v.ID)
+	if got.BatchID != "" || got.Delivery == nil || got.Delivery.SettledAt == nil {
+		t.Fatal("cancelled delivery must release membership but keep evidence")
+	}
+}
+
+func TestDeliveryTerminalOutcome(t *testing.T) {
+	for _, outcome := range []string{store.OutcomeRejected, store.OutcomeApproved, store.OutcomeDone} {
+		t.Run(outcome, func(t *testing.T) {
+			f := newTodoFixture(t)
+			ctx := context.Background()
+			v := f.schedulable(t, "u:a", "u:a", "bu1", "decision")
+			b := f.batchWith(t, "u:a", "u:a", "bu1", v)
+			started, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, TodoBatchInput{WorkflowID: "delivery"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Recreate a pre-upgrade batch (no persisted scope or goal).
+			if err := f.repo.CASBatch(ctx, started.ID, started.Rev, func(row *store.TodoBatch) { row.Goal = "" }); err != nil {
+				t.Fatal(err)
+			}
+			f.svc.todoInstanceState = nil
+			id := started.InstanceID
+			if err := f.svc.Store.CreateWorkflow(&store.Workflow{ID: id, OrgID: "u:a", BUID: "bu1", State: "running"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.svc.Store.CompleteWorkflow(id, outcome, ""); err != nil {
+				t.Fatal(err)
+			}
+			f.svc.sweepTodos(ctx)
+			f.svc.sweepTodos(ctx)
+			got, _ := f.repo.Load(ctx, v.ID)
+			want := todo.StatusDone
+			if outcome == store.OutcomeRejected {
+				want = todo.StatusSchedulable
+				settled, _ := f.svc.TodoBatchGet(ctx, "u:a", b.ID)
+				if got.BatchID != "" || settled.State != "rejected" {
+					t.Fatal("rejection did not return item for an explicit next decision")
+				}
+			}
+			if got.Status != string(want) {
+				t.Fatalf("%s: %s", outcome, got.Status)
+			}
+		})
+	}
+}
+
+func TestDeliveryStaleMembership(t *testing.T) {
+	f := newTodoFixture(t)
+	ctx := context.Background()
+	v := f.schedulable(t, "u:a", "u:a", "bu1", "first")
+	b := f.batchWith(t, "u:a", "u:a", "bu1", v)
+	old := b.Rev
+	other := f.schedulable(t, "u:a", "u:a", "bu1", "second")
+	if _, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchAdd, TodoBatchInput{MemberIDs: []string{other.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, TodoBatchInput{WorkflowID: "delivery", ExpectedRev: &old}); err == nil || f.startCalls != 0 {
+		t.Fatalf("stale batch started: %v", err)
+	}
+}
+
+type failMemberOnce struct {
+	todoRepo
+	member string
+}
+
+func (r *failMemberOnce) CAS(ctx context.Context, id string, rev int64, apply func(*store.Todo)) error {
+	if id == r.member {
+		r.member = ""
+		return ErrConflict
+	}
+	return r.todoRepo.CAS(ctx, id, rev, apply)
+}
+
+func TestDeliverySweepRepairsPartialMemberWrite(t *testing.T) {
+	ctx := context.Background()
+	for _, phase := range []string{"start", "settle"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newTodoFixture(t)
+			a := f.schedulable(t, "u:a", "u:a", "bu1", "a")
+			b := f.schedulable(t, "u:a", "u:a", "bu1", "b")
+			batch := f.batchWith(t, "u:a", "u:a", "bu1", a, b)
+			fail := &failMemberOnce{todoRepo: f.repo}
+			f.svc.todos = fail
+			if phase == "start" {
+				fail.member = b.ID
+			}
+			_, err := f.svc.TodoBatchAct(ctx, "u:a", batch.ID, BatchStart, TodoBatchInput{WorkflowID: "delivery"})
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			started, _ := f.repo.LoadBatch(ctx, batch.ID)
+			if phase == "start" {
+				second, _ := f.repo.Load(ctx, b.ID)
+				if second.Delivery != nil || started.InstanceID == "" {
+					t.Fatal("expected running batch with one missing link")
+				}
+			}
+			if phase == "settle" {
+				fail.member = b.ID
+				f.instances[started.InstanceID] = "completed"
+			}
+			f.svc.sweepTodos(ctx)
+			partial, _ := f.repo.LoadBatch(ctx, batch.ID)
+			if partial.State != "running" {
+				t.Fatalf("premature settlement: %s", partial.State)
+			}
+			first, _ := f.repo.Load(ctx, a.ID)
+			f.instances[started.InstanceID] = "completed"
+			f.svc.sweepTodos(ctx)
+			got, _ := f.repo.LoadBatch(ctx, batch.ID)
+			if got.State != "done" || f.startCalls != 1 {
+				t.Fatalf("batch=%s starts=%d", got.State, f.startCalls)
+			}
+			for _, item := range []*TodoView{a, b} {
+				v, _ := f.repo.Load(ctx, item.ID)
+				if v.Status != "done" || v.Delivery == nil || v.Delivery.InstanceID != started.InstanceID {
+					t.Fatalf("member: %+v", v)
+				}
+				if phase == "settle" && v.ID == a.ID && v.Rev != first.Rev {
+					t.Fatal("first member settled twice")
+				}
+			}
+		})
+	}
+}
+
+func TestDeliveryRejectsEditedTodoBeforeFreeze(t *testing.T) {
+	f := newTodoFixture(t)
+	ctx := context.Background()
+	v := f.schedulable(t, "u:a", "u:a", "bu1", "scope")
+	b := f.batchWith(t, "u:a", "u:a", "bu1", v)
+	member, _ := f.repo.Load(ctx, v.ID)
+	if err := f.repo.CAS(ctx, v.ID, member.Rev, func(cur *store.Todo) { cur.Problem = "new scope" }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.svc.TodoBatchAct(ctx, "u:a", b.ID, BatchStart, TodoBatchInput{WorkflowID: "delivery", MemberRevs: map[string]int64{v.ID: member.Rev}})
+	got, _ := f.repo.LoadBatch(ctx, b.ID)
+	if err == nil || f.startCalls != 0 || got.State != "open" {
+		t.Fatalf("stale scope: %v %+v", err, got)
+	}
+}

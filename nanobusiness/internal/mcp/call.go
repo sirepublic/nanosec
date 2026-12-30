@@ -9,6 +9,7 @@ import (
 
 	"github.com/kobeyoung81/nanosec/nanobusiness/internal/service"
 	"github.com/kobeyoung81/nanosec/nanobusiness/internal/spec"
+	"github.com/kobeyoung81/nanosec/nanobusiness/internal/store"
 	"github.com/kobeyoung81/nanosec/nanobusiness/internal/todo"
 )
 
@@ -230,14 +231,20 @@ func (s *rpcServer) callExecution(ctx context.Context, agent, org string, raw js
 
 	case "task_submit":
 		var args struct {
-			TaskID         string   `json:"task_id"`
-			Outcome        string   `json:"outcome"`
-			Assets         []string `json:"assets"`
-			Comment        string   `json:"comment"`
-			IdempotencyKey string   `json:"idempotency_key"`
+			TaskID          string                 `json:"task_id"`
+			Review          *store.ReviewSnapshot  `json:"review_snapshot"`
+			Assessment      *service.Assessment    `json:"assessment"`
+			CoveredTodos    []string               `json:"covered_todos"`
+			DeliveryResults []store.DeliveryResult `json:"delivery_results"`
+			Outcome         string                 `json:"outcome"`
+			Assets          []string               `json:"assets"`
+			Comment         string                 `json:"comment"`
+			IdempotencyKey  string                 `json:"idempotency_key"`
 		}
-		_ = json.Unmarshal(call.Arguments, &args)
-		res, err := s.svc.SubmitTask(ctx, org, args.TaskID, "agent:"+agent, args.Outcome, args.Assets, args.Comment, args.IdempotencyKey)
+		if err := json.Unmarshal(call.Arguments, &args); err != nil {
+			return toolError("bad task_submit arguments")
+		}
+		res, err := s.svc.SubmitAssessed(ctx, org, args.TaskID, "agent:"+agent, args.Outcome, args.Assets, args.Comment, args.IdempotencyKey, args.DeliveryResults, args.CoveredTodos, args.Assessment, args.Review)
 		if err != nil {
 			return toolError(serviceError(err))
 		}
@@ -628,6 +635,7 @@ func (s *rpcServer) callActions(ctx context.Context, agent, org string, raw json
 
 	case "batch_start":
 		var a struct {
+			Goal       string                       `json:"goal"`
 			BatchID    string                       `json:"batch_id"`
 			WorkflowID string                       `json:"workflow_id"`
 			Parameters map[string]any               `json:"parameters"`
@@ -637,7 +645,7 @@ func (s *rpcServer) callActions(ctx context.Context, agent, org string, raw json
 		if a.BatchID == "" {
 			return toolError("bad arguments: batch_id is required")
 		}
-		batch, err := s.svc.SurfaceBatchStart(ctx, agent, org, a.BatchID, a.WorkflowID, a.Parameters, fillBindingAssets(a.Bindings))
+		batch, err := s.svc.SurfaceBatchStart(ctx, agent, org, a.BatchID, a.WorkflowID, a.Parameters, fillBindingAssets(a.Bindings), a.Goal)
 		if err != nil {
 			return toolError(serviceError(err))
 		}
