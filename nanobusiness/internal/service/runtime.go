@@ -1625,7 +1625,7 @@ func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflo
 	}
 	// An unreadable definition must not invent a cap: a failed read means "no
 	// limit", never "limit 0".
-	def, _, derr := s.taskDefinition(ctx, wf, step.Target)
+	def, wfSpec, derr := s.taskDefinition(ctx, wf, step.Target)
 	if derr != nil {
 		def = nil
 	}
@@ -1716,15 +1716,8 @@ func (s *Service) applyStep(ctx context.Context, orgID string, wf *store.Workflo
 			if _, err := s.emit(ctx, orgID, wf, "task.ready", t.Key, "", step.Transition, "engine"); err != nil {
 				return err
 			}
-			if s.seatIsHuman(ctx, orgID, wf, t.Key) {
-				if def, _, derr := s.taskDefinition(ctx, wf, t.Key); derr == nil && def != nil {
-					cur, _ := s.Store.LoadTask(wf.ID + ":" + t.Key)
-					if who := s.humanPrincipal(ctx, orgID, wf.BUID, seatOf(def, cur)); who != "" {
-						if err := s.assignHuman(ctx, orgID, wf, t.Key, who); err != nil {
-							return err
-						}
-					}
-				}
+			if err := s.assignHumanSeat(ctx, orgID, wf.BUID, wfSpec, wf, t.Key); err != nil {
+				return err
 			}
 			s.maybeDispatch(ctx, wf, t.Key)
 		}
@@ -2116,20 +2109,6 @@ func (s *Service) canWrite(ctx context.Context, orgID string, wf *store.Workflow
 		return ErrNotAcknowledged
 	}
 	return ErrForbidden
-}
-
-// seatIsHuman answers whether a task's seat belongs to a person. A person's task
-// needs no acknowledgement: acting on it is the acknowledgement.
-func (s *Service) seatIsHuman(ctx context.Context, orgID string, wf *store.Workflow, key string) bool {
-	def, _, err := s.taskDefinition(ctx, wf, key)
-	if err != nil || def == nil {
-		return false
-	}
-	t, _ := s.Store.LoadTask(wf.ID + ":" + key)
-	// The grant may name an id the unit renamed since this instance was pinned;
-	// the alias table carries the kind, so an old instance keeps its human seat.
-	_, kind := s.resolveRole(ctx, orgID, wf.BUID, seatOf(def, t))
-	return kind == "human"
 }
 
 // roleKinds reads a unit's role kinds, through the seam when a unit test set one.
