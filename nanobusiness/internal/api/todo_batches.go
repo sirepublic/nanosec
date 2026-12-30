@@ -90,7 +90,10 @@ func (s *server) hTodoBatchAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body service.TodoBatchInput
-	_ = decodeBody(r, &body)
+	if err := decodeBody(r, &body); err != nil && seg[1] == string(service.BatchStart) {
+		writeServiceError(w, err)
+		return
+	}
 	b, err := s.svc.TodoBatchAct(r.Context(), org, seg[0], service.BatchAction(seg[1]), body)
 	if err != nil {
 		writeServiceError(w, err)

@@ -108,16 +108,19 @@ type BusinessUnit struct {
 
 // Workflow is one running instance. seq is the last applied event number.
 type Workflow struct {
-	ID             string     `bson:"_id" json:"id"`
-	OrgID          string     `bson:"org_id" json:"org_id"`
-	BUID           string     `bson:"bu_id" json:"bu_id"`
-	WorkflowID     string     `bson:"workflow_id" json:"workflow_id"`
-	VersionID      string     `bson:"version_id" json:"version_id"`
-	State          string     `bson:"state" json:"state"`
-	Seq            int64      `bson:"seq" json:"seq"`
-	BlockedSince   *time.Time `bson:"blocked_since,omitempty" json:"blocked_since,omitempty"`
-	CreatedBy      string     `bson:"created_by" json:"created_by"`
-	IdempotencyKey string     `bson:"idempotency_key,omitempty" json:"idempotency_key,omitempty"`
+	DeliveryScope   *DeliveryScope `bson:"delivery_scope,omitempty" json:"delivery_scope,omitempty"`
+	TerminalTaskID  string         `bson:"terminal_task_id,omitempty" json:"terminal_task_id,omitempty"`
+	TerminalOutcome string         `bson:"terminal_outcome,omitempty" json:"terminal_outcome,omitempty"`
+	ID              string         `bson:"_id" json:"id"`
+	OrgID           string         `bson:"org_id" json:"org_id"`
+	BUID            string         `bson:"bu_id" json:"bu_id"`
+	WorkflowID      string         `bson:"workflow_id" json:"workflow_id"`
+	VersionID       string         `bson:"version_id" json:"version_id"`
+	State           string         `bson:"state" json:"state"`
+	Seq             int64          `bson:"seq" json:"seq"`
+	BlockedSince    *time.Time     `bson:"blocked_since,omitempty" json:"blocked_since,omitempty"`
+	CreatedBy       string         `bson:"created_by" json:"created_by"`
+	IdempotencyKey  string         `bson:"idempotency_key,omitempty" json:"idempotency_key,omitempty"`
 	// Parameters is what the instance was started with, defaults filled. Retry
 	// reads it back, so a re-run never falls back to a different set of values.
 	Parameters map[string]any `bson:"parameters,omitempty" json:"parameters,omitempty"`
@@ -136,28 +139,55 @@ type Workflow struct {
 // implementation; a round is appended only when a transition re-opens a task
 // that already completed. The array is never rewritten backwards, so "第几轮"
 // and "两段耗时" survive a rework.
+type ReviewWork struct {
+	Asset    string `json:"asset" bson:"asset"`
+	Revision int    `json:"revision" bson:"revision"`
+	Space    string `json:"space" bson:"space"`
+	ID       string `json:"id" bson:"id"`
+	Seq      int    `json:"seq" bson:"seq"`
+}
+type ReviewSnapshot struct {
+	TaskID string       `json:"task_id" bson:"task_id"`
+	Round  int          `json:"round" bson:"round"`
+	Works  []ReviewWork `json:"works" bson:"works"`
+}
 type TaskRound struct {
-	Round        int        `bson:"round" json:"round"`
-	Rework       bool       `bson:"rework,omitempty" json:"rework,omitempty"`
-	StartedAt    time.Time  `bson:"started_at" json:"started_at"`
-	CausedBy     string     `bson:"caused_by,omitempty" json:"caused_by,omitempty"`
-	DispatchedAt *time.Time `bson:"dispatched_at,omitempty" json:"dispatched_at,omitempty"`
-	AckedAt      *time.Time `bson:"acked_at,omitempty" json:"acked_at,omitempty"`
-	DeliveredAt  *time.Time `bson:"delivered_at,omitempty" json:"delivered_at,omitempty"`
-	Outcome      string     `bson:"outcome,omitempty" json:"outcome,omitempty"`
+	Route          string       `bson:"route,omitempty" json:"route,omitempty"`
+	SuggestedRoute string       `bson:"suggested_route,omitempty" json:"suggested_route,omitempty"`
+	RouteReason    string       `bson:"route_reason,omitempty" json:"route_reason,omitempty"`
+	Comment        string       `json:"comment,omitempty" bson:"comment,omitempty"`
+	Reviewed       []ReviewWork `json:"reviewed,omitempty" bson:"reviewed,omitempty"`
+	Feedback       string       `json:"feedback,omitempty" bson:"feedback,omitempty"`
+	Reviewer       string       `json:"reviewer,omitempty" bson:"reviewer,omitempty"`
+	CoveredTodos   []string     `bson:"covered_todos,omitempty" json:"covered_todos,omitempty"`
+	Round          int          `bson:"round" json:"round"`
+	Rework         bool         `bson:"rework,omitempty" json:"rework,omitempty"`
+	StartedAt      time.Time    `bson:"started_at" json:"started_at"`
+	CausedBy       string       `bson:"caused_by,omitempty" json:"caused_by,omitempty"`
+	DispatchedAt   *time.Time   `bson:"dispatched_at,omitempty" json:"dispatched_at,omitempty"`
+	AckedAt        *time.Time   `bson:"acked_at,omitempty" json:"acked_at,omitempty"`
+	DeliveredAt    *time.Time   `bson:"delivered_at,omitempty" json:"delivered_at,omitempty"`
+	Outcome        string       `bson:"outcome,omitempty" json:"outcome,omitempty"`
 }
 
 // Task is one work item. arrivals is a set of transition ids, not a count;
 // reads_pinned freezes the versions a claim saw.
 type Task struct {
-	ID         string `bson:"_id" json:"id"`
-	WorkflowID string `bson:"workflow_id" json:"workflow_id"`
-	OrgID      string `bson:"org_id,omitempty" json:"org_id,omitempty"`
-	BUID       string `bson:"bu_id,omitempty" json:"bu_id,omitempty"`
-	Key        string `bson:"task_key" json:"task_key"`
-	State      string `bson:"state" json:"state"`
-	Outcome    string `bson:"outcome,omitempty" json:"outcome,omitempty"`
-	Assignee   string `bson:"assignee,omitempty" json:"assignee,omitempty"`
+	Route           string           `bson:"route,omitempty" json:"route,omitempty"`
+	SuggestedRoute  string           `bson:"suggested_route,omitempty" json:"suggested_route,omitempty"`
+	RouteReason     string           `bson:"route_reason,omitempty" json:"route_reason,omitempty"`
+	SkipReason      string           `json:"skip_reason,omitempty" bson:"skip_reason,omitempty"`
+	LastArrival     string           `json:"-" bson:"last_arrival,omitempty"`
+	CoveredTodos    []string         `bson:"covered_todos,omitempty" json:"covered_todos,omitempty"`
+	DeliveryResults []DeliveryResult `bson:"delivery_results,omitempty" json:"delivery_results,omitempty"`
+	ID              string           `bson:"_id" json:"id"`
+	WorkflowID      string           `bson:"workflow_id" json:"workflow_id"`
+	OrgID           string           `bson:"org_id,omitempty" json:"org_id,omitempty"`
+	BUID            string           `bson:"bu_id,omitempty" json:"bu_id,omitempty"`
+	Key             string           `bson:"task_key" json:"task_key"`
+	State           string           `bson:"state" json:"state"`
+	Outcome         string           `bson:"outcome,omitempty" json:"outcome,omitempty"`
+	Assignee        string           `bson:"assignee,omitempty" json:"assignee,omitempty"`
 	// Seat overrides the task's grant role for this row alone (role id, no
 	// "role:" prefix). Empty falls back to the definition's grant.
 	Seat string `bson:"seat,omitempty" json:"seat,omitempty"`
@@ -224,19 +254,22 @@ type Task struct {
 // Event is the ledger row. Its id is derived from the content, so a replay of
 // the same event collides instead of duplicating.
 type Event struct {
-	ID         string     `bson:"_id" json:"id"`
-	OrgID      string     `bson:"org_id" json:"org_id"`
-	WorkflowID string     `bson:"workflow_id" json:"workflow_id"`
-	Seq        int64      `bson:"seq" json:"seq"`
-	Type       string     `bson:"type" json:"type"`
-	Node       string     `bson:"node,omitempty" json:"node,omitempty"`
-	Outcome    string     `bson:"outcome,omitempty" json:"outcome,omitempty"`
-	Cause      string     `bson:"cause,omitempty" json:"cause,omitempty"`
-	Actor      string     `bson:"actor,omitempty" json:"actor,omitempty"`
-	Dedupe     string     `bson:"dedupe,omitempty" json:"dedupe,omitempty"`
-	At         time.Time  `bson:"at" json:"at"`
-	Applied    bool       `bson:"applied" json:"applied"`
-	AppliedAt  *time.Time `bson:"applied_at,omitempty" json:"applied_at,omitempty"`
+	Route          string     `bson:"route,omitempty" json:"route,omitempty"`
+	SuggestedRoute string     `bson:"suggested_route,omitempty" json:"suggested_route,omitempty"`
+	RouteReason    string     `bson:"route_reason,omitempty" json:"route_reason,omitempty"`
+	ID             string     `bson:"_id" json:"id"`
+	OrgID          string     `bson:"org_id" json:"org_id"`
+	WorkflowID     string     `bson:"workflow_id" json:"workflow_id"`
+	Seq            int64      `bson:"seq" json:"seq"`
+	Type           string     `bson:"type" json:"type"`
+	Node           string     `bson:"node,omitempty" json:"node,omitempty"`
+	Outcome        string     `bson:"outcome,omitempty" json:"outcome,omitempty"`
+	Cause          string     `bson:"cause,omitempty" json:"cause,omitempty"`
+	Actor          string     `bson:"actor,omitempty" json:"actor,omitempty"`
+	Dedupe         string     `bson:"dedupe,omitempty" json:"dedupe,omitempty"`
+	At             time.Time  `bson:"at" json:"at"`
+	Applied        bool       `bson:"applied" json:"applied"`
+	AppliedAt      *time.Time `bson:"applied_at,omitempty" json:"applied_at,omitempty"`
 }
 
 // RoleAlias is the old → new answer for a renamed role. It is a table and not a

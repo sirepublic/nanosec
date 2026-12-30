@@ -23,6 +23,7 @@ type Loop struct {
 	// ReviseOnce sends every review task down its revise edge on the first visit,
 	// which is how the fixture exercises the rework paths. The second visit
 	// approves, so the flow still ends.
+	Routes     map[string]string
 	ReviseOnce bool
 	visits     map[string]int
 	// Locators maps an asset id to its locator type. Only "uri" matters here:
@@ -95,6 +96,9 @@ func (l *Loop) Run(actor string) ([]store.Event, error) {
 			}
 			l.visits[id]++
 		}
+		if err := l.validateRoute(id, outcome); err != nil {
+			return l.events, err
+		}
 		l.append("task.completed", id, outcome, id, actor)
 		t.state = store.TaskCompleted
 	}
@@ -146,6 +150,9 @@ func (l *Loop) append(evType, node, outcome, cause, actor string) {
 		At:         time.Unix(0, 0).UTC().Add(time.Duration(l.seq) * time.Second),
 		Applied:    true,
 	}
+	if evType == "task.completed" {
+		ev.Route = l.route(node, outcome)
+	}
 	l.events = append(l.events, ev)
 	l.apply(ev)
 }
@@ -160,6 +167,15 @@ func (l *Loop) apply(ev store.Event) {
 		}
 		if tr.On.Outcome != "" && tr.On.Outcome != ev.Outcome {
 			continue
+		}
+		if tr.Route != ev.Route {
+			continue
+		}
+		for _, id := range tr.Skip {
+			if target := l.tasks[id]; target != nil && target.state == store.TaskPending {
+				target.state = store.TaskSkipped
+				l.append("task.skipped", id, "", tr.ID, "engine")
+			}
 		}
 		if tr.Activate == spec.End {
 			if !l.completed {
@@ -315,4 +331,37 @@ func (l *Loop) Snapshot() map[string]string {
 		out[id] = t.state
 	}
 	return out
+}
+
+func (l *Loop) route(node, outcome string) string {
+	r := l.WF.RouteFor(node, outcome)
+	if r == nil {
+		return ""
+	}
+	if r.Shadow != "" {
+		return r.Shadow
+	}
+	if r.From != "" {
+		for i := len(l.events) - 1; i >= 0; i-- {
+			e := l.events[i]
+			if e.Node == r.From && e.Type == "task.completed" {
+				return e.Route
+			}
+		}
+		return ""
+	}
+	return l.Routes[node]
+}
+func (l *Loop) validateRoute(node, outcome string) error {
+	r := l.WF.RouteFor(node, outcome)
+	if r == nil {
+		return nil
+	}
+	v := l.route(node, outcome)
+	for _, c := range r.Choices {
+		if c == v {
+			return nil
+		}
+	}
+	return fmt.Errorf("task %s needs route %q", node, node)
 }

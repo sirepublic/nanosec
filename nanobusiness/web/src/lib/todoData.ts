@@ -48,7 +48,7 @@ export const BATCH_ACTIONS = ['rename', 'add', 'remove', 'freeze', 'cancel', 'st
 export function batchActions(batch: ApiBatch): string[] {
   switch (batch.state) {
     case 'open':
-      return ['rename', 'add', 'remove', 'freeze', 'cancel']
+      return ['rename', 'add', 'remove', 'freeze', 'cancel', 'start']
     case 'frozen':
       return ['cancel', 'start']
     case 'running':
@@ -207,6 +207,10 @@ export function todoErrorMessage(
         hint: t(`bu.todo.error.notEditable.hint.${token}`),
       })
     }
+    case 'todo_batch_conflict':
+      if (params.reason === 'members_changed') return t('bu.todo.error.batch.membersChanged')
+      if (params.reason === 'member_changed') return t('bu.todo.error.batch.memberChanged')
+      return errorMessage(err)
     case 'todo_priority_invalid':
       return t('bu.todo.error.priorityInvalid')
     case 'todo_transfer_conflict':

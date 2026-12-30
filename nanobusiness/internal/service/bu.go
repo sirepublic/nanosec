@@ -52,7 +52,8 @@ type Service struct {
 	WorkLease time.Duration
 
 	// bodyFn replaces the revision lookup in unit tests; nil reads the database.
-	bodyFn func(ctx context.Context, workflowID, asset string) (content, producedBy string, ok bool)
+	revisionsFn func(ctx context.Context, workflowID string) ([]AssetRevision, error)
+	bodyFn      func(ctx context.Context, workflowID, asset string) (content, producedBy string, ok bool)
 	// rows replaces the three role-binding operations a rename needs; nil uses
 	// the database. A unit test injects a map so the migration order is provable.
 	rows roleRows

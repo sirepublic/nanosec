@@ -1,3 +1,6 @@
+import { todoErrorMessage } from '../lib/todoData'
+import { todoApi, TodoApiError, type ApiBatch } from '../lib/todoApi'
+import { batchPayload, deliveryBrief, scopeText } from '../lib/batchLaunch'
 import { useEffect, useState } from 'react'
 import { buApi, BuApiError, type AssetBinding } from '../lib/buApi'
 import { buildParams, initialValues, type ParamInput } from '../lib/buParams'
@@ -13,7 +16,8 @@ import { SelectField, NONE_VALUE } from './SelectField'
  * workflow, filling the container parameters and submitting.
  */
 type RunInputDraft = {
-  type: 'none' | 'uri' | 'repo' | 'artifact'
+  text: string
+  type: 'none' | 'inline' | 'uri' | 'repo' | 'artifact'
   uri: string
   media: string
   url: string
@@ -22,9 +26,10 @@ type RunInputDraft = {
   work: string
 }
 
-const EMPTY_INPUT: RunInputDraft = { type: 'none', uri: '', media: '', url: '', ref: '', space: '', work: '' }
+const EMPTY_INPUT: RunInputDraft = { type: 'none', text: '', uri: '', media: '', url: '', ref: '', space: '', work: '' }
 
 function inputLocator(d: RunInputDraft) {
+  if (d.type === 'inline' && d.text.trim()) return { type: 'inline' as const, text: d.text.trim() }
   if (d.type === 'uri' && d.uri.trim()) {
     return { type: 'uri' as const, uri: d.uri.trim(), media_type: d.media.trim() || undefined }
   }
@@ -38,8 +43,9 @@ function inputLocator(d: RunInputDraft) {
 }
 
 export function StartRunDialog({
-  ctx, buId, buName, initialWorkflow, open, onClose, onStarted,
+  ctx, buId, buName, initialWorkflow, batch, open, onClose, onStarted,
 }: {
+  batch?: ApiBatch
   ctx: PanelContext
   buId?: string
   buName?: string
@@ -62,6 +68,11 @@ export function StartRunDialog({
     () => (open && targetBU ? buApi.runOptions(targetBU) : Promise.resolve({ parameters: [], workflows: [] })),
     [open, targetBU],
   )
+  const scope = useBuResource(
+    () => Promise.all((batch?.members ?? []).map((member) => todoApi.get(member.id))),
+    [batch?.id, batch?.rev],
+  )
+  const [goal, setGoal] = useState('')
   const [workflowId, setWorkflowId] = useState(initialWorkflow ?? '')
   const [values, setValues] = useState<Record<string, ParamInput>>({})
   // Workflow-scope inputs: a run supplies them; a unit default never applies.
@@ -73,17 +84,27 @@ export function StartRunDialog({
   const published = (options.data?.workflows ?? []).filter((w) => w.published)
   const runInputs = published.find((w) => w.id === workflowId)?.run_inputs ?? []
 
+  const draftFor = (asset: string): RunInputDraft => inputs[asset] ?? (
+    batch && (asset === 'delivery-request' || asset === 'change-request')
+      ? { ...EMPTY_INPUT, type: 'inline', text: scopeText(scope.data ?? []) }
+      : EMPTY_INPUT
+  )
+
   useEffect(() => {
     if (!open || !options.data) return
     const wanted = published.find((w) => w.id === initialWorkflow) ?? published[0]
     setWorkflowId(wanted?.id ?? '')
-    setValues(initialValues(options.data.parameters))
+    const defaults = initialValues(options.data.parameters)
+    if (batch && buName && !defaults.project_name && options.data.parameters.some((p) => p.id === 'project_name' && p.type === 'string')) {
+      defaults.project_name = buName
+    }
+    setValues(defaults)
     setInputs({})
     setErrors([])
     setFailure('')
     // published is derived from options.data; the effect keys off the data.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, options.data, initialWorkflow])
+  }, [open, options.data, initialWorkflow, batch, buName])
 
   const submit = async () => {
     const built = buildParams(options.data?.parameters ?? [], values)
@@ -102,7 +123,7 @@ export function StartRunDialog({
     const bindings: Record<string, AssetBinding> = {}
     const missingInputs: string[] = []
     for (const asset of runInputs) {
-      const loc = inputLocator(inputs[asset] ?? EMPTY_INPUT)
+      const loc = inputLocator(draftFor(asset))
       if (!loc) {
         missingInputs.push(asset)
         continue
@@ -117,12 +138,19 @@ export function StartRunDialog({
     setFailure('')
     setBusy(true)
     try {
+      if (batch) {
+        const started = await todoApi.batchAct(batch.id, 'start', { ...batchPayload(batch, scope.data ?? [], workflowId, built.params, bindings), goal: goal.trim() })
+        if (!started.instance_id) throw new Error(ctx.t('bu.todo.deliver.noInstance'))
+        onStarted(started.instance_id)
+        return
+      }
       const res = await buApi.start(targetBU, workflowId, built.params, `${targetBU}:${workflowId}:${Date.now()}`, bindings)
       onStarted(res.workflow?.id ?? '')
     } catch (err) {
       const code = err instanceof BuApiError ? err.code : ''
       const message = err instanceof Error ? err.message : String(err)
-      if (code === 'bu_not_active') setFailure(ctx.t('bu.console.startNotActive'))
+      if (err instanceof TodoApiError) setFailure(todoErrorMessage(err, ctx.t))
+      else if (code === 'bu_not_active') setFailure(ctx.t('bu.console.startNotActive'))
       else if (code === 'workflow_not_published') setFailure(ctx.t('bu.console.startNotPublished'))
       else if (code === 'bad_parameter') setFailure(`${ctx.t('bu.console.startBadParam')}：${message}`)
       else setFailure(message)
@@ -132,13 +160,25 @@ export function StartRunDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next: boolean) => { if (!next) onClose() }}>
-      <DialogContent data-start-run="" className="sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(next: boolean) => { if (!next && !busy) onClose() }}>
+      <DialogContent data-start-run="" className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{ctx.t('bu.console.startTitle')}</DialogTitle>
           <DialogDescription>{buName || activeUnits.find((u) => u.id === targetBU)?.name || targetBU || ctx.t('bu.console.startPickUnit')} · {ctx.t('bu.console.startHint')}</DialogDescription>
         </DialogHeader>
+        {batch && <div className="whitespace-pre-wrap break-words text-sm">{batch.name}{'\n'}{deliveryBrief(batch)}</div>}
 
+        {batch && (
+          <label className="flex flex-col gap-1 text-sm">
+            {ctx.t('bu.todo.deliver.goal')}
+            <input value={goal} onChange={(event) => setGoal(event.target.value)} placeholder={ctx.t('bu.todo.deliver.goalHint')}
+              className="rounded border bg-background px-2 py-1" />
+          </label>
+        )}
+        {batch && scope.data?.some((member) => member.restricted) && (
+          <p className="text-sm text-muted-foreground">{ctx.t('bu.todo.deliver.restricted')}</p>
+        )}
+        {batch && scope.error && <p role="alert" className="text-danger">{scope.error}</p>}
         {options.loading && <div className="py-6 text-sm text-muted-foreground">{ctx.t('bu.console.loading')}</div>}
         {options.error && <div className="rounded-md border border-danger/40 p-3 text-sm text-danger">{options.error}</div>}
 
@@ -164,7 +204,7 @@ export function StartRunDialog({
           </label>
         )}
 
-        {published.length > 0 && (
+        {published.length > 0 && (!batch || (!scope.loading && !scope.error)) && (
           <div className="flex flex-col gap-3">
             <label className="flex flex-col gap-1 text-sm">
               <span className="text-xs text-muted-foreground">{ctx.t('bu.console.startWorkflow')}</span>
@@ -230,9 +270,9 @@ export function StartRunDialog({
               <div className="flex flex-col gap-2" data-start-inputs="">
                 <div className="text-xs text-muted-foreground">{ctx.t('bu.start.inputs')}</div>
                 {runInputs.map((asset) => {
-                  const d = inputs[asset] ?? EMPTY_INPUT
+                  const d = draftFor(asset)
                   const patch = (next: Partial<RunInputDraft>) =>
-                    setInputs((prev) => ({ ...prev, [asset]: { ...(prev[asset] ?? EMPTY_INPUT), ...next } }))
+                    setInputs((prev) => ({ ...prev, [asset]: { ...(prev[asset] ?? d), ...next } }))
                   return (
                     <div key={asset} data-start-input={asset} className="flex flex-wrap items-center gap-1 text-xs">
                       <span className="w-40 truncate font-mono">{asset}</span>
@@ -244,12 +284,17 @@ export function StartRunDialog({
                         value={d.type}
                         options={[
                           { value: 'none', label: ctx.t('bu.start.pickType') },
+                          { value: 'inline', label: ctx.t('bu.task.locator.inline') },
                           { value: 'uri', label: 'uri' },
                           { value: 'repo', label: 'repo' },
                           { value: 'artifact', label: 'artifact' },
                         ]}
                         onChange={(value) => patch({ type: value as RunInputDraft['type'] })}
                       />
+                      {d.type === 'inline' && (
+                        <textarea aria-label={asset} rows={5} value={d.text} onChange={(e) => patch({ text: e.target.value })}
+                          className="w-full rounded-md border bg-background p-2 text-sm" />
+                      )}
                       {d.type === 'uri' && (
                         <>
                           <input data-start-input-uri={asset} value={d.uri} onChange={(e) => patch({ uri: e.target.value })}
@@ -295,11 +340,11 @@ export function StartRunDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>{ctx.t('bu.console.cancel')}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={onClose}>{ctx.t('bu.console.cancel')}</Button>
           <Button
             data-start-submit=""
             size="sm"
-            disabled={busy || options.loading || published.length === 0}
+            disabled={busy || options.loading || published.length === 0 || Boolean(batch && (scope.loading || scope.error || !scope.data?.length))}
             onClick={() => void submit()}
           >
             {busy ? ctx.t('bu.console.starting') : ctx.t('bu.console.startSubmit')}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kobeyoung81/nanosec/nanobusiness/internal/service"
 	"github.com/kobeyoung81/nanosec/nanobusiness/internal/spec"
+	"github.com/kobeyoung81/nanosec/nanobusiness/internal/store"
 )
 
 // writeServiceError maps the service's sentinels to the settled status codes.
@@ -355,11 +356,15 @@ func (s *server) hTaskAction(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, action := seg[0], seg[1]
 	body := struct {
-		Outcome        string   `json:"outcome"`
-		Assets         []string `json:"assets"`
-		Comment        string   `json:"comment"`
-		Reason         string   `json:"reason"`
-		IdempotencyKey string   `json:"idempotency_key"`
+		Review          *store.ReviewSnapshot  `json:"review_snapshot"`
+		Assessment      *service.Assessment    `json:"assessment"`
+		CoveredTodos    []string               `json:"covered_todos"`
+		DeliveryResults []store.DeliveryResult `json:"delivery_results"`
+		Outcome         string                 `json:"outcome"`
+		Assets          []string               `json:"assets"`
+		Comment         string                 `json:"comment"`
+		Reason          string                 `json:"reason"`
+		IdempotencyKey  string                 `json:"idempotency_key"`
 	}{}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeBody(r, &body); err != nil {
@@ -375,7 +380,7 @@ func (s *server) hTaskAction(w http.ResponseWriter, r *http.Request) {
 	case "ack":
 		res, err = s.svc.Ack(r.Context(), org, taskID, org)
 	case "submit":
-		res, err = s.svc.SubmitTask(r.Context(), org, taskID, org, body.Outcome, body.Assets, body.Comment, body.IdempotencyKey)
+		res, err = s.svc.SubmitAssessed(r.Context(), org, taskID, org, body.Outcome, body.Assets, body.Comment, body.IdempotencyKey, body.DeliveryResults, body.CoveredTodos, body.Assessment, body.Review)
 	case "get":
 		res, err = s.svc.TaskDetail(r.Context(), org, taskID)
 	case "redispatch":

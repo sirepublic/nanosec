@@ -280,3 +280,10 @@ describe('business i18n keys', () => {
     expect(zh['bu.todo.status.reviewed']).toBe('已回看')
   })
 })
+
+it('provides the compare-only task labels in both locales', () => {
+  for (const key of ['bu.task.pinnedForCompare', 'bu.task.pinnedPreview', 'bu.task.pinArtifact', 'bu.task.backToCurrent']) {
+    expect(zh[key], `zh missing ${key}`).toBeTruthy()
+    expect(en[key], `en missing ${key}`).toBeTruthy()
+  }
+})

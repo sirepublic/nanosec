@@ -2152,6 +2152,20 @@
       "acked": "已接手",
       "stalled": "卡住：长时间没有动静",
       "submit": "提交",
+      "comment": "评审意见",
+      "reviewComment": "评审意见",
+      "commentRequired": "退回时请说明原因。",
+      "commentPlaceholder": "需要修改什么？",
+      "submittedVersion": "指定送审版",
+      "openVersion": "在作品库打开此版",
+      "workUnavailable": "无法读取指定版本，请核对版本和权限，或退回补件。",
+      "retryWork": "重试",
+      "pinnedForCompare": "固定用于对照",
+      "pinnedPreview": "对照稿不属于当前送审版本。请先返回当前稿，再批准。",
+      "pinArtifact": "固定这版作品",
+      "backToCurrent": "取消固定，返回当前稿",
+      "feedback": "上游退回意见",
+      "reuseNote": "留空则沿用上面唯一的文本交付内容",
       "submitTitle": "提交产出",
       "submitPlaceholder": "写清这一版交付了什么",
       "submitConfirm": "确认提交",
@@ -2207,7 +2221,17 @@
         "system": "系统",
         "answer": "回复"
       },
-      "noWritesHint": "这一步不要求产出，直接提交即可"
+      "noWritesHint": "这一步不要求产出，直接提交即可",
+      "routeTitle": "分流判断",
+      "routeReason": "判断依据",
+      "routeReasonPlaceholder": "说明为什么走这条路径",
+      "routeShadowHint": "影子评估：只记录建议，流程仍走既定路径。",
+      "routeRequired": "请选择一条路径并填写判断依据。",
+      "routeInherited": "沿用 {{from}} 的判断，无需重复评估。",
+      "routeResolved": "路径",
+      "routeSuggested": "建议",
+      "skipReason": "跳过原因",
+      "reviewChanged": "评审对象或轮次已变化，请刷新后重新确认。"
     },
     "spec": {
       "title": "定义库",
@@ -2442,6 +2466,9 @@
       },
       "batch": {
         "state": {
+          "partial": "部分交付",
+          "rejected": "方案未通过",
+          "undelivered": "未交付",
           "open": "编辑中",
           "frozen": "已冻结",
           "running": "交付中",
@@ -2504,8 +2531,30 @@
         "members": "批次成员",
         "current": "当前待办",
         "toggle": "加入 {{title}}",
-        "hint": "批次成立后该待办记入本批；启动仍在批次页。",
-        "submit": "创建批次",
+        "hint": "下一步确认流程和输入。此处仅建立批次，关闭后可继续启动。",
+        "submit": "创建批次并继续",
+        "view": "查看交付任务",
+        "resume": "继续启动批次",
+        "prev": "上一页",
+        "next": "下一页",
+        "goal": "交付目标",
+        "goalHint": "例如：在开发环境验收通过；留空按本批请求",
+        "attempts": "交付记录",
+        "delivered": "已交付",
+        "remaining": "未交付，回到可排期",
+        "evidence": "达标证据，或未交付的原因",
+        "missing": "请为每条待办选择结果并填写依据",
+        "completed": "已完成（历史记录）",
+        "running": "交付中",
+        "rejected": "方案未通过",
+        "cancelled": "已取消",
+        "failed": "执行失败",
+        "unconfirmed": "未确认",
+        "coverage": "本轮任务覆盖的待办（默认全批）",
+        "emptyCoverage": "请至少选择一条本轮涉及的待办。",
+        "origin": "来源待办",
+        "restricted": "包含受限待办，未自动复制正文。请确认权限并只填写可共享的范围。",
+        "noInstance": "未返回交付实例，请刷新批次确认状态。",
         "blocked": {
           "status": "当前状态不可排期",
           "batch": "已在批次 {{name}} 中",
@@ -2533,6 +2582,10 @@
         "transfer": {
           "pending": "待接收期间不可编辑",
           "accepted": "已移交出去，来源单元侧只读"
+        },
+        "batch": {
+          "membersChanged": "批次成员已变化，请刷新后重新确认。",
+          "memberChanged": "有待办已不在本批或不再可交付，请刷新批次。"
         }
       }
     },

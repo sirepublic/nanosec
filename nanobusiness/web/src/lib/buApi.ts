@@ -167,7 +167,7 @@ export type InstanceTask = {
   last_activity_at?: string
 }
 export type InstanceData = {
-  workflow: { id: string; bu_id: string; workflow_id: string; state: string; started_at: string; ended_at?: string }
+  workflow: { id: string; bu_id: string; workflow_id: string; state: string; started_at: string; ended_at?: string; terminal_task_id?: string }
   version?: { id?: string; spec?: { tasks?: { id: string; title?: string }[] } }
   tasks: InstanceTask[]
 }
@@ -678,7 +678,7 @@ export const buApi = {
 
   async submit(
     taskId: string,
-    body: { outcome: string; assets: string[]; comment?: string },
+    body: { outcome: string; assets: string[]; comment?: string; assessment?: { choice: string; reason: string }; review_snapshot?: import('./reviewWork').ReviewSnapshot; covered_todos?: string[]; delivery_results?: import('./delivery').DeliveryResult[] },
   ): Promise<TaskAction> {
     if (fixturesEnabled()) return {}
     return call<TaskAction>(`/tasks/${encodeURIComponent(taskId)}/submit`, {

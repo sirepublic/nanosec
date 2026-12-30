@@ -96,6 +96,7 @@ type Workflow struct {
 // Task is the only node kind. `preset` pre-fills a form; it never decides
 // whether a transition fires.
 type Task struct {
+	Route       *Route     `json:"route,omitempty"`
 	ID          string     `json:"id"`
 	Title       string     `json:"title,omitempty"`
 	Description string     `json:"description,omitempty"`
@@ -146,6 +147,8 @@ type Join struct {
 // Transition is the only way a task becomes ready: an event pattern, optional
 // facts, and the task it activates (or $end).
 type Transition struct {
+	Route    string       `json:"route,omitempty"`
+	Skip     []string     `json:"skip,omitempty"`
 	ID       string       `json:"id"`
 	On       EventPattern `json:"on"`
 	When     []string     `json:"when,omitempty"`

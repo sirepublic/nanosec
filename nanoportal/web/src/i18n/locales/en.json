@@ -2152,6 +2152,20 @@
       "acked": "Acknowledged",
       "stalled": "Stalled: no activity for a while",
       "submit": "Submit",
+      "comment": "Review comment",
+      "reviewComment": "Review comment",
+      "commentRequired": "A revision requires a reason.",
+      "commentPlaceholder": "What should change?",
+      "submittedVersion": "Submitted version",
+      "openVersion": "Open this version",
+      "workUnavailable": "Version unavailable. Check access and version, or return for revision.",
+      "retryWork": "Retry",
+      "pinnedForCompare": "Pinned for comparison",
+      "pinnedPreview": "Comparison only. Return to the current submission before approving.",
+      "pinArtifact": "Pin this version",
+      "backToCurrent": "Unpin and return to submission",
+      "feedback": "Revision feedback",
+      "reuseNote": "Leave blank to reuse the single text output above",
       "submitTitle": "Submit the output",
       "submitPlaceholder": "Say what this revision delivers",
       "submitConfirm": "Confirm submit",
@@ -2207,7 +2221,17 @@
         "system": "System",
         "answer": "Reply"
       },
-      "noWritesHint": "This step produces nothing; submit to finish"
+      "noWritesHint": "This step produces nothing; submit to finish",
+      "routeTitle": "Route assessment",
+      "routeReason": "Reason",
+      "routeReasonPlaceholder": "Why this path?",
+      "routeShadowHint": "Shadow mode: the advice is recorded, the existing path still runs.",
+      "routeRequired": "Choose a path and give a reason.",
+      "routeInherited": "Inherited from {{from}}; no second assessment.",
+      "routeResolved": "Route",
+      "routeSuggested": "Suggested",
+      "skipReason": "Skip reason",
+      "reviewChanged": "Review target or round changed. Refresh and confirm again."
     },
     "spec": {
       "title": "Definitions",
@@ -2442,6 +2466,9 @@
       },
       "batch": {
         "state": {
+          "partial": "Partly delivered",
+          "rejected": "Proposal rejected",
+          "undelivered": "Not delivered",
           "open": "Editing",
           "frozen": "Frozen",
           "running": "Delivering",
@@ -2504,8 +2531,30 @@
         "members": "Batch members",
         "current": "This todo",
         "toggle": "Include {{title}}",
-        "hint": "Creating the batch records this todo in it; starting stays on the batch page.",
-        "submit": "Create batch",
+        "hint": "Confirm workflow and inputs next. This step only creates the batch; you can resume later.",
+        "submit": "Create batch and continue",
+        "view": "View delivery tasks",
+        "resume": "Continue launch",
+        "prev": "Previous",
+        "next": "Next",
+        "goal": "Delivery goal",
+        "goalHint": "For example: accepted in dev. Defaults to the batch request.",
+        "attempts": "Delivery attempts",
+        "delivered": "Delivered",
+        "remaining": "Not delivered — return to backlog",
+        "evidence": "Evidence or reason for non-delivery",
+        "missing": "Choose a result and supply evidence for each todo",
+        "completed": "Completed (legacy)",
+        "running": "In delivery",
+        "rejected": "Rejected",
+        "cancelled": "Cancelled",
+        "failed": "Failed",
+        "unconfirmed": "Unconfirmed",
+        "coverage": "Todos covered by this task (whole batch by default)",
+        "emptyCoverage": "Select at least one todo for this task.",
+        "origin": "Source todos",
+        "restricted": "Restricted todo: content was not copied. Check permissions and provide only shareable scope.",
+        "noInstance": "No instance returned. Refresh the batch to check its state.",
         "blocked": {
           "status": "The current state cannot be scheduled",
           "batch": "Already in batch {{name}}",
@@ -2533,6 +2582,10 @@
         "transfer": {
           "pending": "Not editable while the hand-over is pending",
           "accepted": "Handed over; the source side is read-only"
+        },
+        "batch": {
+          "membersChanged": "The batch changed. Refresh and confirm again.",
+          "memberChanged": "A todo changed eligibility or batch membership. Refresh the batch."
         }
       }
     },

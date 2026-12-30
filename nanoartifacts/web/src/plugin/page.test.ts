@@ -66,3 +66,9 @@ describe('portal URL ↔ app fragment', () => {
     expect(portalQueryFor(hashFromSearch(search))).toBe(search)
   })
 })
+
+it('preserves the requested work version through the portal route', () => {
+  const route = hashFromSearch('?work=demo&seq=2')
+  expect(portalQueryFor(route)).toBe('?work=demo&seq=2')
+  expect(hashFromSearch(portalQueryFor(route))).toBe(route)
+})
