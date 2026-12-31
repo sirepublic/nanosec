@@ -424,6 +424,41 @@ func (s *Service) Start(ctx context.Context, orgID, buID, workflowID, actor stri
 	return s.startScoped(ctx, orgID, buID, workflowID, actor, params, bindings, idem, nil)
 }
 
+// reusedStart answers an idempotent start: an existing instance with this key
+// is returned rather than creating a second run. It is the second half of the
+// uniqueness guarantee — the unique index on (org_id, idempotency_key) picks
+// the winner of a race, and every loser lands here.
+func (s *Service) reusedStart(ctx context.Context, orgID, buID, workflowID, idem string, scope *store.DeliveryScope) (*StartResult, error, bool) {
+	if idem == "" || s.DB == nil {
+		return nil, nil, false
+	}
+	var existing store.Workflow
+	if err := s.DB.Collection("bu_workflows").FindOne(ctx,
+		bson.M{"org_id": orgID, "idempotency_key": idem}).Decode(&existing); err != nil {
+		return nil, nil, false
+	}
+	if scope != nil && (existing.BUID != buID || existing.WorkflowID != workflowID || existing.DeliveryScope == nil || existing.DeliveryScope.BatchID != scope.BatchID || existing.DeliveryScope.Goal != scope.Goal || !slices.Equal(existing.DeliveryScope.Members, scope.Members)) {
+		return nil, ErrConflict, true
+	}
+	// The winner inserts the workflow row before its task rows; a loser reading
+	// in that window waits briefly instead of returning a half-built instance.
+	for attempt := 0; ; attempt++ {
+		inst, err := s.Instance(ctx, orgID, existing.ID)
+		if err != nil {
+			return nil, err, true
+		}
+		if len(inst.Tasks) > 0 || attempt >= 20 {
+			inst.Reused = true
+			return inst, nil, true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err(), true
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func (s *Service) startScoped(ctx context.Context, orgID, buID, workflowID, actor string, params map[string]any, bindings map[string]spec.AssetBinding, idem string, scope *store.DeliveryScope) (*StartResult, error) {
 	bu, err := s.Get(ctx, orgID, buID)
 	if err != nil {
@@ -435,20 +470,8 @@ func (s *Service) startScoped(ctx context.Context, orgID, buID, workflowID, acto
 	if bu.State != store.StateActive {
 		return nil, fmt.Errorf("%w: %s", ErrNotActive, bu.State)
 	}
-	if idem != "" {
-		var existing store.Workflow
-		if err := s.DB.Collection("bu_workflows").FindOne(ctx,
-			bson.M{"org_id": orgID, "idempotency_key": idem}).Decode(&existing); err == nil {
-			if scope != nil && (existing.BUID != buID || existing.WorkflowID != workflowID || existing.DeliveryScope == nil || existing.DeliveryScope.BatchID != scope.BatchID || existing.DeliveryScope.Goal != scope.Goal || !slices.Equal(existing.DeliveryScope.Members, scope.Members)) {
-				return nil, ErrConflict
-			}
-			inst, err := s.Instance(ctx, orgID, existing.ID)
-			if err != nil {
-				return nil, err
-			}
-			inst.Reused = true
-			return inst, nil
-		}
+	if inst, err, found := s.reusedStart(ctx, orgID, buID, workflowID, idem, scope); found {
+		return inst, err
 	}
 	params, err = s.validateParameters(ctx, orgID, buID, params)
 	if err != nil {
@@ -505,7 +528,15 @@ func (s *Service) startScoped(ctx context.Context, orgID, buID, workflowID, acto
 		wfdoc.ID = "wf_" + scope.BatchID
 	}
 	if _, err := s.DB.Collection("bu_workflows").InsertOne(ctx, wfdoc); err != nil {
-		if scope != nil && mongo.IsDuplicateKeyError(err) {
+		if mongo.IsDuplicateKeyError(err) {
+			if scope != nil {
+				return nil, ErrConflict
+			}
+			// A concurrent start with the same idempotency key won the unique
+			// index: hand the caller that instance instead of a second run.
+			if inst, rerr, found := s.reusedStart(ctx, orgID, buID, workflowID, idem, nil); found {
+				return inst, rerr
+			}
 			return nil, ErrConflict
 		}
 		return nil, err

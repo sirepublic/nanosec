@@ -1,0 +1,14 @@
+{
+  "collections": {
+    "bu_workflows": {
+      "indexes": [
+        {
+          "name": "org_idem",
+          "keys": [["org_id", 1], ["idempotency_key", 1]],
+          "unique": true,
+          "partialFilterExpression": {"idempotency_key": {"$exists": true, "$gt": ""}}
+        }
+      ]
+    }
+  }
+}
