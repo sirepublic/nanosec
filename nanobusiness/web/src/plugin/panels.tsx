@@ -1,3 +1,4 @@
+import { DeliveryRun } from '../components/todo/DeliveryRun'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import './styles'
@@ -86,6 +87,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
   const [todoPage, setTodoPage] = useState(0)
   const [runPage, setRunPage] = useState(0)
   const [detail, setDetail] = useState<{ todo: ApiTodo; changes: ApiChange[] } | null>(null)
+  const [launch, setLaunch] = useState<ApiBatch | null>(null)
+  const [linkedRun, setLinkedRun] = useState('')
   const [batches, setBatches] = useState<ApiBatch[]>([])
   const [selection, setSelection] = useState<RunSelection>(emptySelection)
   const [pickedTask, setPickedTask] = useState('')
@@ -153,10 +156,13 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     setDetail(null)
     setError('')
     setFallbackDone(false)
+    let active = true
+    setBatches([])
     todoApi
       .batches({ org: unit.org_id, bu: unit.bu_id })
-      .then((res) => setBatches(res.batches ?? []))
-      .catch(() => setBatches([]))
+      .then((res) => { if (active) setBatches(res.batches ?? []) })
+      .catch(() => { if (active) setBatches([]) })
+    return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unit?.org_id, unit?.bu_id, ctx.userId])
 
@@ -251,7 +257,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     setSelection((current) => afterPage(current, runRows.map((r) => r.id)))
   }, [runRows, runs.loading])
 
-  const tasks: InstanceTask[] = instance.data?.tasks ?? []
+  const matchingInstance = instance.data?.workflow?.id === selectedRun ? instance.data : null
+  const tasks: InstanceTask[] = matchingInstance?.tasks ?? []
   const titleByKey = useMemo(() => {
     const spec = instance.data?.version?.spec
     const map = new Map<string, string>()
@@ -352,7 +359,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     if (!unit || !detail) return
     setBusy(true)
     try {
-      await todoApi.createBatch({ org: unit.org_id, bu: unit.bu_id }, name, memberIds)
+      const created = await todoApi.createBatch({ org: unit.org_id, bu: unit.bu_id }, name, memberIds)
+      setLaunch(created)
       const [fresh, history, batchList] = await Promise.all([
         todoApi.get(detail.todo.id),
         todoApi.history(detail.todo.id),
@@ -559,15 +567,57 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     />
   )
 
+  const resumeBatch = async (id: string) => {
+    try {
+      const batch = await todoApi.batch(id)
+      if (batch.instance_id) setLinkedRun(batch.instance_id)
+      else setLaunch(batch)
+    } catch (err) {
+      report(err)
+    }
+  }
+
+  const refreshDelivery = () => {
+    todos.reload()
+    runs.reload()
+    if (unit) void todoApi.batches({ org: unit.org_id, bu: unit.bu_id })
+      .then((response) => setBatches(response.batches ?? []))
+      .catch(report)
+    if (detail) void openTodo(detail.todo)
+  }
+
+  const originBatch = batches.find((batch) => batch.instance_id === selectedRun && batch.bu_id === unit?.bu_id && batch.org_id === unit?.org_id)
+  const openSource = async (id: string) => {
+    try {
+      const [todo, history] = await Promise.all([todoApi.get(id), todoApi.history(id)])
+      if (todo.bu_id !== unit?.bu_id || todo.org_id !== unit.org_id) return
+      setDetail({ todo, changes: history.changes ?? [] })
+      onSwitch('todo')
+    } catch (err) {
+      report(err)
+    }
+  }
+
   const runDetail = (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {!selected && <div className="p-4 text-xs text-muted-foreground">{t('bu.panel.selectRun')}</div>}
+      {selected && originBatch && (
+        <div className="flex max-h-24 flex-wrap gap-2 overflow-y-auto border-b p-2 text-xs">
+          <span>{t('bu.todo.deliver.origin')} · {originBatch.name}</span>
+          {originBatch.members?.map((member) => (
+            <button key={member.id} type="button" className="text-primary" onClick={() => void openSource(member.id)}>
+              #{member.number} {member.title}
+            </button>
+          ))}
+        </div>
+      )}
       {selected && (
         <RunDetail
+          key={JSON.stringify([ctx.userId, unit?.org_id, unit?.bu_id, selected.id])}
           ctx={ctx}
           ui={ui}
           run={selected}
-          instance={instance.data ?? null}
+          instance={matchingInstance}
           tasks={tasks}
           titleByKey={titleByKey}
           current={current}
@@ -596,7 +646,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
           onEdit={onEdit}
           onDelete={onDelete}
           batches={batches}
-          deliverCandidates={todoRows.filter((row) => row.id !== detail.todo.id && row.status === 'schedulable' && !row.batch_id)}
+          onResumeBatch={resumeBatch}
+          onViewRun={setLinkedRun}
           onDeliver={onDeliver}
           t={t}
         />
@@ -744,6 +795,15 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
         </ui.DialogContent>
       </ui.Dialog>
 
+      {launch && (
+        <StartRunDialog key={launch.id} ctx={ctx} open batch={launch} buId={launch.bu_id} buName={unit?.bu_id === launch.bu_id ? unit.name : launch.bu_id}
+          onClose={() => { setLaunch(null); refreshDelivery() }}
+          onStarted={(id) => { setLaunch(null); setLinkedRun(id); refreshDelivery() }} />
+      )}
+      {linkedRun && (
+        <DeliveryRun key={linkedRun} ctx={ctx} id={linkedRun}
+          onClose={() => { setLinkedRun(''); refreshDelivery() }} />
+      )}
       <StartRunDialog
         ctx={ctx}
         open={starting}

@@ -34,7 +34,7 @@ type Port interface {
 	MarkEventApplied(id string, at time.Time) error
 	Unapplied(workflowID string, olderThan time.Time) []*Event
 	Events(workflowID string) []*Event
-	CompleteWorkflow(id string, expectSeq int64, at time.Time) error
+	CompleteWorkflow(id string, expectSeq int64, at time.Time, outcome, taskID string) error
 	SetWorkflowState(id string, expectSeq int64, state string, at time.Time) error
 	SetWorkflowVersion(id string, expectSeq int64, versionID string, at time.Time) error
 }
@@ -215,7 +215,7 @@ func (m *MemPort) Events(workflowID string) []*Event {
 	return out
 }
 
-func (m *MemPort) CompleteWorkflow(id string, expectSeq int64, at time.Time) error {
+func (m *MemPort) CompleteWorkflow(id string, expectSeq int64, at time.Time, outcome, taskID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w, ok := m.workflows[id]
@@ -225,6 +225,11 @@ func (m *MemPort) CompleteWorkflow(id string, expectSeq int64, at time.Time) err
 	if w.Seq != expectSeq {
 		return ErrConflict
 	}
+	if w.State == "completed" || w.State == "cancelled" || w.State == "failed" {
+		return ErrConflict
+	}
+	w.TerminalTaskID = taskID
+	w.TerminalOutcome = outcome
 	w.State = "completed"
 	t := at
 	w.EndedAt = &t
@@ -260,6 +265,9 @@ func (m *MemPort) SetWorkflowState(id string, expectSeq int64, state string, at 
 	if w.Seq != expectSeq {
 		return ErrConflict
 	}
+	if w.State == "completed" || w.State == "cancelled" || w.State == "failed" {
+		return ErrConflict
+	}
 	w.State = state
 	t := at
 	w.EndedAt = &t
@@ -280,6 +288,8 @@ func cloneTask(t *Task) *Task {
 		l := *t.ReworkLimit
 		cp.ReworkLimit = &l
 	}
+	cp.CoveredTodos = append([]string(nil), t.CoveredTodos...)
+	cp.DeliveryResults = append([]DeliveryResult(nil), t.DeliveryResults...)
 	cp.Arrivals = append([]string(nil), t.Arrivals...)
 	if t.ReadsPinned != nil {
 		cp.ReadsPinned = make(map[string]int, len(t.ReadsPinned))
@@ -291,6 +301,8 @@ func cloneTask(t *Task) *Task {
 		cp.Rounds = make([]TaskRound, len(t.Rounds))
 		for i, r := range t.Rounds {
 			cp.Rounds[i] = r
+			cp.Rounds[i].Reviewed = append([]ReviewWork(nil), r.Reviewed...)
+			cp.Rounds[i].CoveredTodos = append([]string(nil), r.CoveredTodos...)
 			cp.Rounds[i].DispatchedAt = cloneTime(r.DispatchedAt)
 			cp.Rounds[i].AckedAt = cloneTime(r.AckedAt)
 			cp.Rounds[i].DeliveredAt = cloneTime(r.DeliveredAt)

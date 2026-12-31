@@ -212,7 +212,15 @@ export type ApiExport = {
 export type BlockReason = { code: string; text: string; params?: Record<string, unknown> }
 
 export type ApiTaskDetail = {
+  review_snapshot?: import('./reviewWork').ReviewSnapshot
+  delivery_outcomes?: string[]
   task: {
+    covered_todos?: string[]
+    delivery_results?: import('./delivery').DeliveryResult[]
+    route?: string
+    suggested_route?: string
+    route_reason?: string
+    skip_reason?: string
     id: string; workflow_id: string; task_key: string; state: string; attempts: number
     updated_at: string; lease_until?: string; assignee?: string; dispatch_attempts?: number
     stalled?: boolean
@@ -220,6 +228,7 @@ export type ApiTaskDetail = {
     // One row per dispatch-to-delivery attempt; absent on tasks created before
     // rounds existed, which is why the panel prints "—" instead of a zero.
     rounds?: {
+      feedback?: string; comment?: string
       round: number; rework?: boolean; started_at: string; caused_by?: string
       dispatched_at?: string; acked_at?: string; delivered_at?: string; outcome?: string
     }[]
@@ -231,7 +240,7 @@ export type ApiTaskDetail = {
   }
   reason?: BlockReason
   ack_window_seconds?: number
-  workflow: { id: string; bu_id: string; workflow_id: string; state: string; started_at: string }
+  workflow: { id: string; bu_id: string; workflow_id: string; state: string; started_at: string; delivery_scope?: import('./delivery').DeliveryScope }
   task_spec?: {
     id: string
     title?: string
@@ -242,12 +251,32 @@ export type ApiTaskDetail = {
     reads?: { asset: string; revision?: number }[]
     writes?: { asset: string; required?: boolean }[]
     rework_limit?: number
+    route?: TaskRoute
   }
   asset_views?: AssetView[]
   next?: Record<string, string[]>
 }
 
+export type TaskRoute = {
+  outcome: string
+  choices: string[]
+  shadow?: string
+  from?: string
+}
+
 export type TaskView = {
+  route?: string
+  suggestedRoute?: string
+  routeReason?: string
+  skipReason?: string
+  routeSpec?: TaskRoute
+  coveredTodos?: string[]
+  reviewSnapshot?: import('./reviewWork').ReviewSnapshot
+  feedback?: string
+  reviewComment?: string
+  deliveryScope?: import('./delivery').DeliveryScope
+  deliveryOutcomes?: string[]
+  deliveryResults?: import('./delivery').DeliveryResult[]
   key: string
   title: string
   bu: string
@@ -499,6 +528,18 @@ export function toTaskView(detail: ApiTaskDetail): TaskView {
     },
     state: detail.task.state,
     taskId: detail.task.id,
+    route: detail.task.route,
+    suggestedRoute: detail.task.suggested_route,
+    routeReason: detail.task.route_reason,
+    skipReason: detail.task.skip_reason,
+    routeSpec: s?.route,
+    reviewSnapshot: detail.review_snapshot,
+    feedback: last?.feedback,
+    reviewComment: last?.comment,
+    deliveryScope: detail.workflow.delivery_scope,
+    coveredTodos: detail.task.covered_todos,
+    deliveryOutcomes: detail.delivery_outcomes,
+    deliveryResults: detail.task.delivery_results,
     dispatchAttempts: detail.task.dispatch_attempts ?? 0,
     ackWindowSeconds: detail.ack_window_seconds ?? 300,
     assignee: detail.task.assignee,

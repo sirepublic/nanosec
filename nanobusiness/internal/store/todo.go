@@ -142,8 +142,25 @@ type TodoTransfer struct {
 	ReturnedReason string    `bson:"returned_reason,omitempty" json:"returned_reason,omitempty"`
 }
 
+// DeliveryScope freezes the member references before the first task is dispatched.
+type DeliveryScope struct {
+	BatchID string            `bson:"batch_id" json:"batch_id"`
+	Goal    string            `bson:"goal" json:"goal"`
+	Members []TodoBatchMember `bson:"members" json:"members"`
+}
+
+type DeliveryResult struct {
+	TodoID   string `bson:"todo_id" json:"todo_id"`
+	Result   string `bson:"result" json:"result"`
+	Evidence string `bson:"evidence" json:"evidence"`
+}
+
 // TodoDelivery links a todo to the run that is delivering it.
 type TodoDelivery struct {
+	Result     string     `bson:"result,omitempty" json:"result,omitempty"`
+	Evidence   string     `bson:"evidence,omitempty" json:"evidence,omitempty"`
+	TaskID     string     `bson:"task_id,omitempty" json:"task_id,omitempty"`
+	Goal       string     `bson:"goal,omitempty" json:"goal,omitempty"`
 	InstanceID string     `bson:"instance_id" json:"instance_id"`
 	WorkflowID string     `bson:"workflow_id" json:"workflow_id"`
 	StartedAt  time.Time  `bson:"started_at" json:"started_at"`
@@ -182,6 +199,7 @@ type TodoMember struct {
 // TodoBatchMember is the frozen snapshot of one member: a later edit of the
 // todo must not change what the batch launched.
 type TodoBatchMember struct {
+	Rev    int64  `bson:"rev,omitempty" json:"rev,omitempty"`
 	ID     string `bson:"id" json:"id"`
 	Number int    `bson:"number" json:"number"`
 	Title  string `bson:"title,omitempty" json:"title,omitempty"`
@@ -190,26 +208,29 @@ type TodoBatchMember struct {
 // TodoBatch is a frozen set of scheduled todos and, once started, the run that
 // delivers them.
 type TodoBatch struct {
-	ID         string            `bson:"_id" json:"id"`
-	OrgID      string            `bson:"org_id" json:"org_id"`
-	BUID       string            `bson:"bu_id" json:"bu_id"`
-	Name       string            `bson:"name" json:"name"`
-	State      string            `bson:"state" json:"state"`
-	Rev        int64             `bson:"rev" json:"rev"`
-	Members    []TodoBatchMember `bson:"members,omitempty" json:"members,omitempty"`
-	FrozenAt   *time.Time        `bson:"frozen_at,omitempty" json:"frozen_at,omitempty"`
-	FrozenBy   string            `bson:"frozen_by,omitempty" json:"frozen_by,omitempty"`
-	WorkflowID string            `bson:"workflow_id,omitempty" json:"workflow_id,omitempty"`
-	Parameters map[string]any    `bson:"parameters,omitempty" json:"parameters,omitempty"`
-	InstanceID string            `bson:"instance_id,omitempty" json:"instance_id,omitempty"`
-	StartedBy  string            `bson:"started_by,omitempty" json:"started_by,omitempty"`
-	StartedAt  *time.Time        `bson:"started_at,omitempty" json:"started_at,omitempty"`
-	SettledAt  *time.Time        `bson:"settled_at,omitempty" json:"settled_at,omitempty"`
-	EndReason  string            `bson:"end_reason,omitempty" json:"end_reason,omitempty"`
-	CreatedBy  string            `bson:"created_by" json:"created_by"`
-	CreatedAt  time.Time         `bson:"created_at" json:"created_at"`
-	UpdatedAt  time.Time         `bson:"updated_at" json:"updated_at"`
-	ChangeLog  []TodoChange      `bson:"change_log,omitempty" json:"change_log,omitempty"`
+	Goal          string            `bson:"goal,omitempty" json:"goal,omitempty"`
+	Results       []DeliveryResult  `bson:"results,omitempty" json:"results,omitempty"`
+	MembersLinked bool              `bson:"members_linked,omitempty" json:"members_linked,omitempty"`
+	ID            string            `bson:"_id" json:"id"`
+	OrgID         string            `bson:"org_id" json:"org_id"`
+	BUID          string            `bson:"bu_id" json:"bu_id"`
+	Name          string            `bson:"name" json:"name"`
+	State         string            `bson:"state" json:"state"`
+	Rev           int64             `bson:"rev" json:"rev"`
+	Members       []TodoBatchMember `bson:"members,omitempty" json:"members,omitempty"`
+	FrozenAt      *time.Time        `bson:"frozen_at,omitempty" json:"frozen_at,omitempty"`
+	FrozenBy      string            `bson:"frozen_by,omitempty" json:"frozen_by,omitempty"`
+	WorkflowID    string            `bson:"workflow_id,omitempty" json:"workflow_id,omitempty"`
+	Parameters    map[string]any    `bson:"parameters,omitempty" json:"parameters,omitempty"`
+	InstanceID    string            `bson:"instance_id,omitempty" json:"instance_id,omitempty"`
+	StartedBy     string            `bson:"started_by,omitempty" json:"started_by,omitempty"`
+	StartedAt     *time.Time        `bson:"started_at,omitempty" json:"started_at,omitempty"`
+	SettledAt     *time.Time        `bson:"settled_at,omitempty" json:"settled_at,omitempty"`
+	EndReason     string            `bson:"end_reason,omitempty" json:"end_reason,omitempty"`
+	CreatedBy     string            `bson:"created_by" json:"created_by"`
+	CreatedAt     time.Time         `bson:"created_at" json:"created_at"`
+	UpdatedAt     time.Time         `bson:"updated_at" json:"updated_at"`
+	ChangeLog     []TodoChange      `bson:"change_log,omitempty" json:"change_log,omitempty"`
 }
 
 // TodoCounter is the per-unit number source. $inc is atomic, and a deleted

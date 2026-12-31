@@ -225,7 +225,7 @@ func (m *MongoPort) Events(workflowID string) []*Event {
 // completion write so a racing tick cannot overwrite the final state.
 func (m *MongoPort) SetWorkflowState(id string, expectSeq int64, state string, at time.Time) error {
 	res, err := m.db.Collection("bu_workflows").UpdateOne(context.Background(),
-		bson.M{"_id": id, "seq": expectSeq},
+		bson.M{"_id": id, "seq": expectSeq, "state": bson.M{"$nin": []string{"completed", "cancelled", "failed"}}},
 		bson.M{"$set": bson.M{"state": state, "ended_at": at}})
 	if err != nil {
 		return err
@@ -251,10 +251,10 @@ func (m *MongoPort) SetWorkflowVersion(id string, expectSeq int64, versionID str
 	return nil
 }
 
-func (m *MongoPort) CompleteWorkflow(id string, expectSeq int64, at time.Time) error {
+func (m *MongoPort) CompleteWorkflow(id string, expectSeq int64, at time.Time, outcome, taskID string) error {
 	res, err := m.db.Collection("bu_workflows").UpdateOne(context.Background(),
-		bson.M{"_id": id, "seq": expectSeq},
-		bson.M{"$set": bson.M{"state": "completed", "ended_at": at}})
+		bson.M{"_id": id, "seq": expectSeq, "state": bson.M{"$nin": []string{"completed", "cancelled", "failed"}}},
+		bson.M{"$set": bson.M{"state": "completed", "ended_at": at, "terminal_outcome": outcome, "terminal_task_id": taskID}})
 	if err != nil {
 		return err
 	}

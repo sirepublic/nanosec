@@ -1,12 +1,14 @@
+import { MemberPicker } from './MemberPicker'
 import { useState } from 'react'
 import type { ApiBatch, ApiTodo } from '../../lib/todoApi'
 import { batchActions, batchStateLabelKey } from '../../lib/todoData'
 
 type Props = {
   batches: ApiBatch[]
-  schedulable: ApiTodo[]
   canManage: boolean
   busy?: boolean
+  onViewRun: (id: string) => void
+  onStart: (batch: ApiBatch) => void
   onCreate: (name: string) => void
   onAct: (batch: ApiBatch, action: string, input: Record<string, unknown>) => void
   t: (key: string, options?: Record<string, unknown>) => string
@@ -14,10 +16,10 @@ type Props = {
 
 // Batches are a person's cut: only scheduled todos enter, a frozen one cannot be
 // edited, and the one start button asks for the run's inputs.
-export function TodoBatches({ batches, schedulable, canManage, busy, onCreate, onAct, t }: Props) {
+export function TodoBatches({ batches, canManage, busy, onCreate, onAct, onStart, onViewRun, t }: Props) {
   const [name, setName] = useState('')
-  const [selected, setSelected] = useState<string[]>([])
-  const [workflow, setWorkflow] = useState('')
+  const [adding, setAdding] = useState('')
+  const [selected, setSelected] = useState<ApiTodo[]>([])
 
   return (
     <section className="space-y-3">
@@ -62,50 +64,36 @@ export function TodoBatches({ batches, schedulable, canManage, busy, onCreate, o
                   {(batch.members ?? []).map((member) => (
                     <li key={member.id}>
                       #{member.number} {member.title}
+                      {batch.results?.filter((row) => row.todo_id === member.id).map((row) => (
+                        <span key={row.todo_id}> · {t(`bu.todo.deliver.${row.result}`)}</span>
+                      ))}
                     </li>
                   ))}
                 </ul>
                 {batch.instance_id ? (
-                  <p className="text-xs text-muted-foreground">{t('bu.todo.batch.instance', { id: batch.instance_id })}</p>
+                  <button type="button" className="text-sm text-primary" onClick={() => onViewRun(batch.instance_id!)}>
+                    {t('bu.todo.deliver.view')} · {batch.instance_id}
+                  </button>
                 ) : null}
                 {canManage ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {actions.includes('add') ? (
-                      <details className="w-full">
-                        <summary className="cursor-pointer text-sm text-primary">{t('bu.todo.batch.add')}</summary>
-                        <ul className="mt-1 space-y-1">
-                          {schedulable.length === 0 ? (
-                            <li className="text-sm text-muted-foreground">{t('bu.todo.batch.noSchedulable')}</li>
-                          ) : (
-                            schedulable.map((todo) => (
-                              <li key={todo.id}>
-                                <label className="flex items-center gap-2 text-sm">
-                                  <input
-                                    type="checkbox"
-                                    checked={selected.includes(todo.id)}
-                                    onChange={(event) =>
-                                      setSelected((current) =>
-                                        event.target.checked ? [...current, todo.id] : current.filter((id) => id !== todo.id),
-                                      )
-                                    }
-                                  />
-                                  #{todo.number} {todo.title}
-                                </label>
-                              </li>
-                            ))
-                          )}
-                        </ul>
-                        <button
-                          type="button"
-                          className="mt-1 rounded border border-border px-2 py-1 text-sm"
-                          onClick={() => {
-                            onAct(batch, 'add', { member_ids: selected })
-                            setSelected([])
-                          }}
-                        >
-                          {t('bu.todo.batch.addSelected')}
-                        </button>
-                      </details>
+                      <div className="w-full">
+                        <button type="button" className="text-sm text-primary" onClick={() => {
+                          setSelected([])
+                          setAdding(adding === batch.id ? '' : batch.id)
+                        }}>{t('bu.todo.batch.add')}</button>
+                        {adding === batch.id && (
+                          <>
+                            <MemberPicker unit={{ org: batch.org_id, bu: batch.bu_id }} selected={selected} onChange={setSelected} t={t} />
+                            <button type="button" disabled={!selected.length || busy} className="mt-1 rounded border px-2 py-1 text-sm" onClick={() => {
+                              onAct(batch, 'add', { member_ids: selected.map((row) => row.id) })
+                              setSelected([])
+                              setAdding('')
+                            }}>{t('bu.todo.batch.addSelected')}</button>
+                          </>
+                        )}
+                      </div>
                     ) : null}
                     {actions.includes('freeze') ? (
                       <button type="button" className="rounded border border-border px-2 py-1 text-sm" onClick={() => onAct(batch, 'freeze', {})}>
@@ -125,22 +113,10 @@ export function TodoBatches({ batches, schedulable, canManage, busy, onCreate, o
                       </button>
                     ) : null}
                     {actions.includes('start') ? (
-                      <span className="flex flex-wrap items-center gap-2">
-                        <input
-                          className="rounded border border-border bg-background px-2 py-1 text-sm"
-                          placeholder={t('bu.todo.batch.workflowPlaceholder')}
-                          value={workflow}
-                          onChange={(event) => setWorkflow(event.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="rounded-md bg-primary px-2 py-1 text-sm text-primary-foreground"
-                          onClick={() => onAct(batch, 'start', { workflow_id: workflow })}
-                        >
-                          {t('bu.todo.batch.start')}
-                        </button>
-                      </span>
-                    ) : null}
+                    <button type="button" disabled={busy || !batch.members?.length} className="rounded-md bg-primary px-2 py-1 text-sm text-primary-foreground" onClick={() => onStart(batch)}>
+                      {t('bu.todo.batch.start')}
+                    </button>
+                  ) : null}
                   </div>
                 ) : null}
               </li>

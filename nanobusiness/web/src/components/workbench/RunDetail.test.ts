@@ -53,3 +53,10 @@ describe('workbench run detail', () => {
     expect(source).toContain("t('bu.panel.run.pickTask')")
   })
 })
+
+it('only the selected task can submit, never the pinned preview', () => {
+  expect(source.match(/<TaskDetail\s/g)).toHaveLength(1)
+  expect(source).toContain('taskId={activeTask}')
+  expect(source).not.toContain('taskId={pin')
+  expect(source).not.toContain('<ReviewPreview')
+})

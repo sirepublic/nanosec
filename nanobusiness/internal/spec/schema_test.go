@@ -13,7 +13,7 @@ var schemaFS embed.FS
 
 // schemaSHA256 pins the published appendix. If somebody edits the embedded copy
 // without touching the document, this test is the only thing that says so.
-const schemaSHA256 = "b74a51d9ee8772fc0ca1ccad366da266131f5c944a683c9660eea4a2476fa829"
+const schemaSHA256 = "da366624b84219f591002c3a986c2b02e456831e78f387af9bef5fe8a3144e3e"
 
 func TestSchemaEmbed(t *testing.T) {
 	raw, err := schemaFS.ReadFile("schema.json")

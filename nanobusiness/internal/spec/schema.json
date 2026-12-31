@@ -274,6 +274,37 @@
         },
         "join": {
           "$ref": "#/$defs/joinSpec"
+        },
+        "route": {
+          "type": "object",
+          "required": [
+            "outcome",
+            "choices"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "outcome": {
+              "enum": [
+                "approved",
+                "done"
+              ]
+            },
+            "choices": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "shadow": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -325,6 +356,17 @@
         },
         "priority": {
           "type": "integer"
+        },
+        "route": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skip": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

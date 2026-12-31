@@ -11,6 +11,7 @@ type index struct {
 	Keys    [][]any `json:"keys"`
 	Unique  bool    `json:"unique"`
 	Expires *int32  `json:"expireAfterSeconds"`
+	Partial any     `json:"partialFilterExpression"`
 }
 
 type collection struct {
@@ -27,8 +28,8 @@ func loadMigrations(t *testing.T) map[string]collection {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 12 {
-		t.Fatalf("want 12 migration files, got %d", len(files))
+	if len(files) != 13 {
+		t.Fatalf("want 13 migration files, got %d", len(files))
 	}
 	all := map[string]collection{}
 	for _, f := range files {
@@ -115,12 +116,35 @@ func TestMigrations_KeyIndexes(t *testing.T) {
 	has("bu_assets", "wf_asset", true)
 	has("bu_asset_revisions", "asset_revision", true)
 	has("bu_workflow_versions", "org_bu_wf_number", true)
+	has("bu_workflows", "org_idem", true)
 	has("bu_tasks", "lease_until", false)
 	has("bu_tasks", "org_bu_state_updated", false)
 	has("bu_tasks", "org_assignee_state", false)
 	has("bu_action_records", "org_object_at", false)
 	has("bu_action_records", "org_action_at", false)
 	has("bu_action_records", "org_at", false)
+}
+
+// The idempotency index is unique only over rows that carry a key: a workflow
+// started without one must not collide with other keyless rows. The filter is
+// part of the contract, not just a comment on the index.
+func TestMigrations_IdempotencyIndexIsPartial(t *testing.T) {
+	all := loadMigrations(t)
+	for _, ix := range all["bu_workflows"].Indexes {
+		if ix.Name != "org_idem" {
+			continue
+		}
+		doc, ok := ix.Partial.(map[string]any)
+		if !ok {
+			t.Fatalf("bu_workflows.org_idem has no partial filter: %v", ix.Partial)
+		}
+		cond, ok := doc["idempotency_key"].(map[string]any)
+		if !ok || cond["$exists"] != true {
+			t.Fatalf("bu_workflows.org_idem partial filter = %v, want idempotency_key $exists", doc)
+		}
+		return
+	}
+	t.Fatal("bu_workflows.org_idem missing")
 }
 
 // The sweep reads one index per responsibility. Both are declared here because

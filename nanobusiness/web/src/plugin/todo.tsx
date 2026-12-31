@@ -1,3 +1,5 @@
+import { StartRunDialog } from '../components/StartRunDialog'
+import { DeliveryRun } from '../components/todo/DeliveryRun'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import './styles'
 import { setBuToken } from '../lib/fetch'
@@ -38,8 +40,9 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
   const [detail, setDetail] = useState<{ todo: ApiTodo; changes: ApiChange[] } | null>(null)
   const [stats, setStats] = useState<ApiStats | null>(null)
   const [members, setMembers] = useState<ApiMember[]>([])
+  const [launch, setLaunch] = useState<ApiBatch | null>(null)
+  const [linkedRun, setLinkedRun] = useState('')
   const [batches, setBatches] = useState<ApiBatch[]>([])
-  const [schedulable, setSchedulable] = useState<ApiTodo[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -95,21 +98,6 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
     [unit, report],
   )
 
-  const loadSchedulable = useCallback(async () => {
-    if (!unit) return
-    try {
-      const res = await todoApi.list(unit, { view: 'default', state: 'schedulable', limit: 200 })
-      setSchedulable(res.todos ?? [])
-    } catch (err) {
-      report(err)
-    }
-  }, [unit, report])
-
-  useEffect(() => {
-    if (!unit) return
-    void loadSchedulable()
-  }, [unit, loadSchedulable])
-
   useEffect(() => {
     if (!unit) return
     setError('')
@@ -122,9 +110,8 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
       todoApi.members(unit).then((res) => setMembers(res.members ?? [])).catch(report)
     } else if (tab === 'batches') {
       todoApi.batches(unit).then((res) => setBatches(res.batches ?? [])).catch(report)
-      void loadSchedulable()
     }
-  }, [unit, tab, page, filter, loadList, loadSchedulable, report])
+  }, [unit, tab, page, filter, loadList, report])
 
   const refresh = useCallback(async () => {
     if (!unit) return
@@ -133,9 +120,8 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
     if (tab === 'members') setMembers((await todoApi.members(unit)).members ?? [])
     if (tab === 'batches') {
       setBatches((await todoApi.batches(unit)).batches ?? [])
-      await loadSchedulable()
     }
-  }, [unit, tab, filter, page, loadList, loadSchedulable])
+  }, [unit, tab, filter, page, loadList])
 
   const openTodo = useCallback(
     async (todo: ApiTodo) => {
@@ -171,7 +157,8 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
     if (!unit) return
     setBusy(true)
     try {
-      await todoApi.createBatch(unit, name, memberIds)
+      const created = await todoApi.createBatch(unit, name, memberIds)
+      setLaunch(created)
       await refresh()
       if (detail) await openTodo(detail.todo)
     } catch (err) {
@@ -224,6 +211,21 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const resumeBatch = async (id: string) => {
+    try {
+      const batch = await todoApi.batch(id)
+      if (batch.instance_id) setLinkedRun(batch.instance_id)
+      else setLaunch(batch)
+    } catch (err) {
+      report(err)
+    }
+  }
+
+  const refreshDelivery = () => {
+    void refresh().catch(report)
+    if (detail) void openTodo(detail.todo)
   }
 
   return (
@@ -349,7 +351,8 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
               onEdit={edit}
               onDelete={remove}
               batches={batches}
-              deliverCandidates={schedulable}
+              onResumeBatch={resumeBatch}
+              onViewRun={setLinkedRun}
               onDeliver={deliver}
               t={t}
             />
@@ -425,7 +428,8 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
       {tab === 'batches' ? (
         <TodoBatches
           batches={batches}
-          schedulable={schedulable}
+          onStart={setLaunch}
+          onViewRun={setLinkedRun}
           canManage={Boolean(canManage)}
           busy={busy}
           onCreate={(name) => {
@@ -450,11 +454,21 @@ export function TodoPage({ ctx }: { ctx: PageContext }) {
           onEdit={edit}
           onDelete={remove}
           batches={batches}
-          deliverCandidates={schedulable}
+          onResumeBatch={resumeBatch}
+          onViewRun={setLinkedRun}
           onDeliver={deliver}
           t={t}
         />
       ) : null}
+      {launch && (
+        <StartRunDialog key={launch.id} ctx={ctx} open batch={launch} buId={launch.bu_id} buName={selected?.bu_id === launch.bu_id ? selected.name : launch.bu_id}
+          onClose={() => { setLaunch(null); refreshDelivery() }}
+          onStarted={(id) => { setLaunch(null); setLinkedRun(id); refreshDelivery() }} />
+      )}
+      {linkedRun && (
+        <DeliveryRun key={linkedRun} ctx={ctx} id={linkedRun}
+          onClose={() => { setLinkedRun(''); refreshDelivery() }} />
+      )}
     </TodoShell>
   )
 }

@@ -32,8 +32,20 @@ type briefSection struct {
 // that task_submit is the only way to finish, because a model that answers "done"
 // in prose leaves the task untouched.
 func renderTaskBrief(wf *store.Workflow, task *store.Task, def *spec.Task, wfSpec spec.Workflow, upstream map[string]string, manual string) string {
-	_ = wfSpec
-	return assembleBrief(briefSections(wf, task, def, upstream, manual), briefMaxBytes)
+	sections := briefSections(wf, task, def, upstream, manual)
+	if r := lastRound(task); r != nil && r.Feedback != "" {
+		sections = append(sections, briefSection{Title: "本轮退回意见（详见 task_get 最新轮次 feedback）", Lines: []string{r.Feedback}, Soft: true})
+	}
+	if def.Preset == "review" {
+		sections = append(sections, briefSection{Mandatory: true, Lines: []string{"有送审作品时，按 task_get.review_snapshot 核对指定版本并随 task_submit 原样提交 review_snapshot；改送后须重新核对。"}})
+	}
+	if outcomes := deliveryOutcomes(wf, wfSpec, task.Key); len(outcomes) > 0 {
+		sections = append(sections, briefSection{Mandatory: true, Lines: []string{"本批交付：先用 task_get 查看 workflow.delivery_scope 的目标与成员。仅当结论为 " + strings.Join(outcomes, " 或 ") + " 时，task_submit 须附 delivery_results：每个成员一条 todo_id、result（delivered 达成 / remaining 未达成）、evidence（证据或未完成原因）。不能用流程结束代替达标；需返工的仍按原规则退回。"}})
+	}
+	if wf.DeliveryScope != nil && len(wf.DeliveryScope.Members) > 1 {
+		sections = append(sections, briefSection{Mandatory: true, Lines: []string{"任务默认覆盖全批。仅涉及部分待办时，非结算提交可提供 covered_todos（取 task_get 的成员 id）；结算时仍须覆盖全批。"}})
+	}
+	return assembleBrief(sections, briefMaxBytes)
 }
 
 // briefSections is the brief's content before it is fitted to a size.

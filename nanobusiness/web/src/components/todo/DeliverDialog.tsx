@@ -1,29 +1,20 @@
-import { useMemo, useState } from 'react'
+import { MemberPicker } from './MemberPicker'
+import { useState } from 'react'
 import type { ApiTodo } from '../../lib/todoApi'
 import { todoRef } from '../../lib/todoData'
 
 type Props = {
   todo: ApiTodo
-  candidates: ApiTodo[]
   busy?: boolean
   onSubmit: (name: string, memberIds: string[]) => void
   onCancel: () => void
   t: (key: string, options?: Record<string, unknown>) => string
 }
 
-// "Initiate delivery" stops at organising the batch: the todo itself is already
-// a member, the person names the batch and adds or drops the other scheduled
-// todos (FR-23, U-6). Starting the run stays the batch's own button.
-export function DeliverDialog({ todo, candidates, busy, onSubmit, onCancel, t }: Props) {
-  const [name, setName] = useState('')
-  const [members, setMembers] = useState<string[]>([todo.id])
+export function DeliverDialog({ todo, busy, onSubmit, onCancel, t }: Props) {
+  const [name, setName] = useState(() => `${todoRef(todo)} ${todo.title}`)
+  const [members, setMembers] = useState<ApiTodo[]>([])
   const [error, setError] = useState('')
-
-  const others = useMemo(() => candidates.filter((c) => c.id !== todo.id), [candidates, todo.id])
-
-  const toggle = (id: string) => {
-    setMembers((current) => (current.includes(id) ? current.filter((m) => m !== id) : [...current, id]))
-  }
 
   return (
     <form
@@ -36,7 +27,7 @@ export function DeliverDialog({ todo, candidates, busy, onSubmit, onCancel, t }:
           return
         }
         setError('')
-        onSubmit(name.trim(), members)
+        onSubmit(name.trim(), [todo.id, ...members.map((row) => row.id)])
       }}
     >
       <p className="text-sm font-medium">{t('bu.todo.deliver.title')}</p>
@@ -57,20 +48,8 @@ export function DeliverDialog({ todo, candidates, busy, onSubmit, onCancel, t }:
             <span>{todoRef(todo)}</span>
             <span className="text-xs text-muted-foreground">{t('bu.todo.deliver.current')}</span>
           </li>
-          {others.map((candidate) => (
-            <li key={candidate.id} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={members.includes(candidate.id)}
-                onChange={() => toggle(candidate.id)}
-                aria-label={t('bu.todo.deliver.toggle', { title: candidate.title })}
-              />
-              <span>
-                {todoRef(candidate)} {candidate.title}
-              </span>
-            </li>
-          ))}
         </ul>
+        <MemberPicker unit={{ org: todo.org_id, bu: todo.bu_id }} exclude={todo.id} selected={members} onChange={setMembers} t={t} />
       </div>
       {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
       <div className="flex gap-2">

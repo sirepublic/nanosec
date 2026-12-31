@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ReviewPreview } from './ReviewPreview'
+import { pinMatches, pinWork, readVersion, reviewKey, type PinnedWork } from '../lib/reviewWork'
 import { buApi } from '../lib/buApi'
 import {
   verdictState, verdictText, verdictVariant, type Verdict,
@@ -11,6 +13,7 @@ import { TaskProcess } from './TaskProcess'
 import { SelectField } from './SelectField'
 import { useBuResource } from '../hooks/useBuResource'
 import { bodyText, reviewNeedsComment } from '../lib/taskBody'
+import { resultRows, type DeliveryDraft } from '../lib/delivery'
 import { submitOutcome } from '../lib/buTaskOutcome'
 import { useVisiblePoll } from '../hooks/useVisiblePoll'
 import type { Locator } from '../lib/buData'
@@ -62,13 +65,15 @@ function locatorLabel(loc?: Locator): string {
  * stores the content itself.
  */
 export function TaskDetail({
-  ctx, taskId, buId, onBack, onChanged, variant = 'console',
+  ctx, taskId, buId, onBack, onChanged, variant = 'console', pin, onPin,
 }: {
   ctx: PanelContext
   taskId: string
   buId?: string
   onBack?: () => void
   onChanged?: () => void
+  pin?: PinnedWork | null
+  onPin?: (pin: PinnedWork | null) => void
   variant?: 'console' | 'workbench'
 }) {
   const ui = ctx.ui as Record<string, any>
@@ -77,11 +82,17 @@ export function TaskDetail({
   const task = useBuResource(() => buApi.task(taskId), [taskId])
   useVisiblePoll(task.reload, 5000)
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [notice, setNotice] = useState('')
   const [composing, setComposing] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [outcome, setOutcome] = useState('done')
+  const [covered, setCovered] = useState<string[] | null>(null)
+  const [readyWorks, setReadyWorks] = useState<Record<string, boolean>>({})
+  const [decisions, setDecisions] = useState<DeliveryDraft>({})
   const [comment, setComment] = useState('')
+  const [routeChoice, setRouteChoice] = useState('')
+  const [routeReason, setRouteReason] = useState('')
   // bodies keeps one asset's text per open row; null means "not asked yet",
   // an empty string means the address has no inline body to show.
   const [bodies, setBodies] = useState<Record<string, string | null>>({})
@@ -93,7 +104,30 @@ export function TaskDetail({
   // lifecycle (D-1) and are only replaced when a response arrives.
   const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({})
   const [digests, setDigests] = useState<DigestStore>(() => digestStore(taskId, null))
-  const detail = task.data
+  const detail = task.data?.taskId === taskId ? task.data : null
+  const reviewIdentity = reviewKey(taskId, detail?.reviewSnapshot)
+  const comparing = Boolean(pin && !pinMatches(pin, taskId, detail?.reviewSnapshot))
+  const actionContext = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    const current = new AbortController()
+    actionContext.current = current
+    busyRef.current = false
+    setBusy(false)
+    return () => current.abort()
+  }, [taskId, reviewIdentity, detail?.round, comparing])
+  useLayoutEffect(() => {
+    setCovered(null)
+    setReadyWorks({})
+    setDecisions({})
+    setDrafts({})
+    setBodies({})
+    setOutcome('done')
+    setComment('')
+    setRouteChoice('')
+    setRouteReason('')
+    setComposing(false)
+    setNotice('')
+  }, [taskId, detail?.round, reviewIdentity])
   const viewsKey = detail ? assetViewsKey(detail.reads, detail.writes) : ''
   const digestsInView = detail ? digestStore(detail.taskId, digests) : digests
   useEffect(() => {
@@ -130,7 +164,7 @@ export function TaskDetail({
     }
   }
 
-  const t = task.data
+  const t = detail
   if (!t) {
     return (
       <div data-bu-face="task" className="flex flex-col gap-3 p-4 text-sm">
@@ -165,7 +199,29 @@ export function TaskDetail({
   const patchDraft = (asset: string, patch: Partial<Draft>) =>
     setDrafts((prev) => ({ ...prev, [asset]: { ...draftFor(asset), ...patch } }))
 
+  const works = t.reviewSnapshot?.works ?? []
+  const approving = isReview && submitOutcome(true, outcome) === 'approved'
+  const unready = works.some((work) => !readyWorks[reviewIdentity + work.asset])
+  const finalOutcome = submitOutcome(isReview, outcome)
+  const closingScope = t.deliveryOutcomes?.includes(finalOutcome) ? t.deliveryScope : undefined
+  const routeSpec = t.routeSpec && t.routeSpec.outcome === finalOutcome ? t.routeSpec : undefined
+  const routeInput = routeSpec && !routeSpec.from ? routeSpec : undefined
   const submit = async () => {
+    const signal = actionContext.current?.signal
+    if (!signal || signal.aborted || busyRef.current || (approving && comparing)) return
+    if (approving && unready) {
+      setNotice(ctx.t('bu.task.workUnavailable'))
+      return
+    }
+    if (!closingScope && covered?.length === 0) {
+      setNotice(ctx.t('bu.todo.deliver.emptyCoverage'))
+      return
+    }
+    const results = closingScope ? resultRows(closingScope, decisions) : undefined
+    if (results === null) {
+      setNotice(ctx.t('bu.todo.deliver.missing'))
+      return
+    }
     const writes = t.writes.map((w) => w.asset)
     const missing = writes.filter((asset) => {
       const d = draftFor(asset)
@@ -177,29 +233,67 @@ export function TaskDetail({
       setNotice(`${ctx.t('bu.task.missingWrites')}：${missing.join('、')}`)
       return
     }
-    if (isReview && reviewNeedsComment(submitOutcome(true, outcome), comment)) {
+    if (routeInput && (!routeInput.choices.includes(routeChoice) || !routeReason.trim())) {
+      setNotice(ctx.t('bu.task.routeRequired'))
+      return
+    }
+    const note = comment.trim() || (isReview && writes.length === 1 && draftFor(writes[0]).type === 'inline' ? draftFor(writes[0]).text.trim() : '')
+    if (isReview && reviewNeedsComment(submitOutcome(true, outcome), note)) {
       setNotice(tr('bu.task.commentRequired', 'A revise needs a comment'))
       return
     }
+    busyRef.current = true
     setBusy(true)
     setNotice('')
     try {
+      if (approving && works.length) {
+        try {
+          await Promise.all(works.map((work) => readVersion(work, signal)))
+        } catch {
+          if (signal.aborted) return
+          setNotice(ctx.t('bu.task.workUnavailable'))
+          return
+        }
+      }
+      // buApi.task returns a TaskView. Recheck it before writing even the first asset.
+      const stillCurrent = async () => {
+        if (signal.aborted) return false
+        const latest = await buApi.task(taskId)
+        if (signal.aborted) return false
+        if (latest.taskId === taskId && latest.round === t.round && latest.state === t.state &&
+          latest.assignee === t.assignee && reviewKey(taskId, latest.reviewSnapshot) === reviewIdentity) return true
+        setNotice(ctx.t('bu.task.reviewChanged'))
+        task.reload()
+        return false
+      }
+      if (!await stillCurrent()) return
       for (const asset of writes) {
+        if (signal.aborted) return
         await buApi.putAsset(t.taskId, asset, toLocator(draftFor(asset)))
       }
+      if (writes.length && !await stillCurrent()) return
+      if (signal.aborted) return
       await buApi.submit(t.taskId, {
-        outcome: submitOutcome(isReview, outcome),
+        outcome: finalOutcome,
         assets: writes,
-        comment,
+        delivery_results: results,
+        covered_todos: !closingScope && covered && covered.length !== t.deliveryScope?.members.length ? covered : undefined,
+        review_snapshot: isReview ? t.reviewSnapshot : undefined,
+        assessment: routeInput ? { choice: routeChoice, reason: routeReason.trim() } : undefined,
+        comment: note,
       })
+      if (signal.aborted) return
       setComposing(false)
       setNotice(ctx.t('bu.task.submitted'))
       task.reload()
       onChanged?.()
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err))
+      if (!signal.aborted) setNotice(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (!signal.aborted) {
+        busyRef.current = false
+        setBusy(false)
+      }
     }
   }
 
@@ -212,10 +306,13 @@ export function TaskDetail({
       })
       return
     }
+    const signal = actionContext.current?.signal
     try {
       const body = await buApi.taskAsset(t.taskId, asset)
+      if (!signal || signal.aborted) return
       setBodies((prev) => ({ ...prev, [asset]: bodyText(body?.access) }))
     } catch {
+      if (!signal || signal.aborted) return
       setBodies((prev) => ({ ...prev, [asset]: '' }))
     }
   }
@@ -267,6 +364,49 @@ export function TaskDetail({
         </div>
       </div>
 
+      {t.feedback && <section className="whitespace-pre-wrap break-words rounded-md border p-3"><b>{ctx.t('bu.task.feedback')}</b> · {t.feedback}</section>}
+      {t.reviewComment && <p className="whitespace-pre-wrap break-words">{ctx.t('bu.task.reviewComment')} · {t.reviewComment}</p>}
+      {t.route && (
+        <p data-task-route="" className="text-xs text-muted-foreground">
+          {ctx.t('bu.task.routeResolved')} · {t.route}
+          {t.suggestedRoute && t.suggestedRoute !== t.route ? ` · ${ctx.t('bu.task.routeSuggested')} ${t.suggestedRoute}` : ''}
+          {t.routeReason ? ` · ${t.routeReason}` : ''}
+        </p>
+      )}
+      {t.skipReason && (
+        <p data-task-skip-reason="" className="text-xs text-muted-foreground">{ctx.t('bu.task.skipReason')} · {t.skipReason}</p>
+      )}
+      {pin && (
+        <div data-pinned-source={pin.taskId} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm">
+          <b>{ctx.t('bu.task.pinnedForCompare')} · {pin.title} · {pin.work.asset} v{pin.work.seq}</b>
+          <button type="button" className="text-primary" onClick={() => onPin?.(null)}>{ctx.t('bu.task.backToCurrent')}</button>
+          {comparing && <p role="status">{ctx.t('bu.task.pinnedPreview')}</p>}
+        </div>
+      )}
+      {(works.length > 0 || comparing) && (
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 22rem),1fr))' }}>
+          {works.length > 0 && <div className="min-w-0 space-y-3">
+            {works.map((work) => (
+              <div key={reviewIdentity + work.asset} data-current-work={work.asset}>
+                <ReviewPreview ctx={ctx} work={work}
+                  onReady={() => setReadyWorks((prev) => ({ ...prev, [reviewIdentity + work.asset]: true }))} />
+                {onPin && !pin && t.reviewSnapshot && (
+                  <button type="button" data-pin-work={work.asset} className="text-sm text-primary"
+                    disabled={!readyWorks[reviewIdentity + work.asset] || busy}
+                    onClick={() => onPin(pinWork(taskId, labelOf(t.title, t.key), t.reviewSnapshot!, work))}>
+                    {ctx.t('bu.task.pinArtifact')}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>}
+          {pin && comparing && (
+            <aside data-task-preview-only="" className="min-w-0 rounded-md border border-dashed p-2">
+              <ReviewPreview key={pin.identity + pin.work.asset} ctx={ctx} work={pin.work} comparison />
+            </aside>
+          )}
+        </div>
+      )}
       <div className={isWorkbench ? 'flex flex-col gap-3' : 'grid grid-cols-1 gap-3 lg:grid-cols-3'}>
         <section data-task-block="reads" className="rounded-md border p-3">
           <h3 className="text-xs font-semibold">{ctx.t('bu.task.reads')}</h3>
@@ -440,9 +580,57 @@ export function TaskDetail({
         </Button>
       )}
 
+      {t.deliveryScope && (
+        <section className="space-y-2 rounded-md border p-3 text-sm">
+          <h3 className="font-medium">{ctx.t('bu.todo.deliver.goal')} · {t.deliveryScope.goal}</h3>
+          {t.deliveryScope.members.filter((member) => !t.coveredTodos?.length || t.coveredTodos.includes(member.id)).map((member) => {
+            const decision = t.deliveryResults?.find((row) => row.todo_id === member.id)
+            return (
+              <div key={member.id} className="break-words">
+                #{member.number} {member.title}
+                {decision && <p>{ctx.t(`bu.todo.deliver.${decision.result}`)} · {decision.evidence}</p>}
+              </div>
+            )
+          })}
+        </section>
+      )}
       {composing && (
         <div data-submit-form="" className="flex flex-col gap-3 rounded-md border p-3">
           <div className="text-sm font-medium">{ctx.t('bu.task.submitTitle')}</div>
+          {!closingScope && t.deliveryScope && t.deliveryScope.members.length > 1 && (
+            <fieldset disabled={busy} className="space-y-1 rounded border p-2 text-sm">
+              <legend>{ctx.t('bu.todo.deliver.coverage')}</legend>
+              {t.deliveryScope.members.map((member) => (
+                <label key={member.id} className="flex gap-2">
+                  <input type="checkbox" checked={covered === null || covered.includes(member.id)} onChange={(event) => {
+                    const ids = covered ?? t.deliveryScope!.members.map((row) => row.id)
+                    setCovered(event.target.checked ? [...ids, member.id] : ids.filter((id) => id !== member.id))
+                  }} />
+                  #{member.number} {member.title}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {closingScope?.members.map((member) => {
+            const row = decisions[member.id] ?? {}
+            const update = (patch: Partial<typeof row>) => setDecisions((old) => ({
+              ...old, [member.id]: { ...old[member.id], ...patch },
+            }))
+            return (
+              <fieldset key={member.id} className="space-y-2 rounded-md border p-2 text-sm" disabled={busy}>
+                <legend>#{member.number} {member.title}</legend>
+                {(['delivered', 'remaining'] as const).map((value) => (
+                  <label key={value} className="mr-3 inline-flex items-center gap-1">
+                    <input type="radio" name={`${taskId}:${member.id}`} checked={row.result === value} onChange={() => update({ result: value })} />
+                    {ctx.t(`bu.todo.deliver.${value}`)}
+                  </label>
+                ))}
+                <textarea className="w-full rounded border bg-background p-2" value={row.evidence ?? ''}
+                  aria-label={ctx.t('bu.todo.deliver.evidence')} placeholder={ctx.t('bu.todo.deliver.evidence')}
+                  onChange={(event) => update({ evidence: event.target.value })} />
+              </fieldset>
+            )
+          })}
           {t.writes.length === 0 && <div className="text-xs text-muted-foreground">{ctx.t('bu.task.noWritesHint')}</div>}
           {t.writes.map((w) => {
             const d = draftFor(w.asset)
@@ -521,6 +709,28 @@ export function TaskDetail({
               </div>
             )
           })}
+          {routeInput && (
+            <fieldset data-route-form="" disabled={busy} className="space-y-1 rounded-md border p-2 text-sm">
+              <legend className="text-xs font-medium">{ctx.t('bu.task.routeTitle')}</legend>
+              {routeInput.shadow && <p className="text-xs text-muted-foreground">{ctx.t('bu.task.routeShadowHint')}</p>}
+              {routeInput.choices.map((choice) => (
+                <label key={choice} className="mr-3 inline-flex items-center gap-1">
+                  <input type="radio" name={`${taskId}:route`} value={choice} checked={routeChoice === choice} onChange={() => setRouteChoice(choice)} />
+                  {choice}
+                </label>
+              ))}
+              <textarea
+                data-route-reason=""
+                value={routeReason}
+                onChange={(e) => setRouteReason(e.target.value)}
+                placeholder={ctx.t('bu.task.routeReasonPlaceholder')}
+                className="min-h-16 w-full rounded-md border bg-background p-2 text-sm"
+              />
+            </fieldset>
+          )}
+          {routeSpec?.from && (
+            <p data-route-inherited="" className="text-xs text-muted-foreground">{ctx.t('bu.task.routeInherited', { from: routeSpec.from })}</p>
+          )}
           {isReview && (
             <label className="flex flex-col gap-1 text-sm">
               <span className="text-xs text-muted-foreground">{tr('bu.task.comment', 'Review comment')}</span>
@@ -528,7 +738,7 @@ export function TaskDetail({
                 data-submit-comment=""
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder={tr('bu.task.commentPlaceholder', 'What should change?')}
+                placeholder={t.writes.length === 1 && draftFor(t.writes[0].asset).type === 'inline' ? ctx.t('bu.task.reuseNote') : tr('bu.task.commentPlaceholder', 'What should change?')}
                 className="min-h-16 rounded-md border bg-background p-2 text-sm"
               />
             </label>
@@ -564,7 +774,7 @@ export function TaskDetail({
             </label>
           )}
           <div className="flex gap-2">
-            <Button data-submit-confirm="" size="sm" disabled={busy} onClick={() => void submit()}>
+            <Button data-submit-confirm="" size="sm" disabled={busy || (approving && (unready || comparing))} onClick={() => void submit()}>
               {busy ? ctx.t('bu.task.submitting') : ctx.t('bu.task.submitConfirm')}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setComposing(false)}>{ctx.t('bu.console.cancel')}</Button>

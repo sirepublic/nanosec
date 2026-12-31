@@ -54,3 +54,20 @@ describe('task header leads with the task name', () => {
     expect(key - meta).toBeLessThan(120)
   })
 })
+
+
+describe('TaskDetail route assessment', () => {
+  it('renders declared choices, shadow hint and submits the assessment', () => {
+    expect(source).toContain('data-route-form=""')
+    expect(source).toContain("ctx.t('bu.task.routeShadowHint')")
+    expect(source).toContain("ctx.t('bu.task.routeRequired')")
+    expect(source).toContain('assessment: routeInput ? { choice: routeChoice, reason: routeReason.trim() } : undefined')
+    expect(source).toContain('routeSpec?.from')
+  })
+
+  it('shows the resolved path and skip reason', () => {
+    expect(source).toContain('data-task-route=""')
+    expect(source).toContain('data-task-skip-reason=""')
+    expect(source).toContain('t.suggestedRoute && t.suggestedRoute !== t.route')
+  })
+})

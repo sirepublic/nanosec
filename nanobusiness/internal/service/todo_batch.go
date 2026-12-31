@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
@@ -183,19 +184,10 @@ func (s *Service) TodoBatchAct(ctx context.Context, principal, id string, a Batc
 			return nil, err
 		}
 	case BatchStart:
-		if role == todo.RoleOperator {
-			if err := s.d13Start(ctx, b, principal, in); err != nil {
-				return nil, err
-			}
-			break
+		if in.ExpectedRev != nil && *in.ExpectedRev != b.Rev {
+			return nil, todoStateChanged(b.Rev, "", principal)
 		}
-		if b.State == "running" {
-			return nil, todoBatchConflict("started")
-		}
-		if b.State != "frozen" {
-			return nil, todoBatchConflict("not_frozen")
-		}
-		if err := s.startBatch(ctx, b, principal, in); err != nil {
+		if err := s.freezeAndStart(ctx, b, principal, in); err != nil {
 			return nil, err
 		}
 	default:
@@ -269,7 +261,11 @@ func (s *Service) batchAddJoined(ctx context.Context, b *store.TodoBatch, princi
 			return rollback(err)
 		}
 		joined = append(joined, t.ID)
-		members = append(members, store.TodoBatchMember{ID: t.ID, Number: t.Number, Title: t.Title})
+		member := store.TodoBatchMember{ID: t.ID, Number: t.Number}
+		if !t.Restricted {
+			member.Title = t.Title
+		}
+		members = append(members, member)
 	}
 	if err := s.mutateBatch(ctx, b, func(cur *store.TodoBatch) {
 		cur.Members = append(cur.Members, members...)
@@ -375,9 +371,9 @@ func ownerLevel(r todo.Role) bool {
 	return r == todo.RoleOwner || r == todo.RoleOperator
 }
 
-// d13Start is the operator's start: an open batch is validated first, then
-// frozen, then started in the same call. The human path still freezes by hand.
-func (s *Service) d13Start(ctx context.Context, b *store.TodoBatch, principal string, in TodoBatchInput) error {
+// freezeAndStart is the shared start: an open batch is validated first, then
+// frozen, then started in the same call.
+func (s *Service) freezeAndStart(ctx context.Context, b *store.TodoBatch, principal string, in TodoBatchInput) error {
 	switch b.State {
 	case "running":
 		return todoBatchConflict("started")
@@ -402,6 +398,9 @@ func (s *Service) d13Start(ctx context.Context, b *store.TodoBatch, principal st
 		if err != nil {
 			return mapLoadErr(err)
 		}
+		if fresh.State != "frozen" || fresh.Rev != b.Rev+1 {
+			return todoBatchConflict("members_changed")
+		}
 		return s.startBatch(ctx, fresh, principal, in)
 	default:
 		return todoBatchConflict("not_frozen")
@@ -412,6 +411,27 @@ func (s *Service) d13Start(ctx context.Context, b *store.TodoBatch, principal st
 // operator's start relies on it to leave an open batch open when inputs are
 // missing.
 func (s *Service) validateBatchStart(ctx context.Context, b *store.TodoBatch, in TodoBatchInput) error {
+	for id, binding := range in.Bindings {
+		binding.Asset = id
+		if err := ValidateBinding(binding); err != nil {
+			return err
+		}
+	}
+	if in.MemberRevs != nil && len(in.MemberRevs) != len(b.Members) {
+		return todoBatchConflict("members_changed")
+	}
+	for _, m := range b.Members {
+		t, err := s.todosRepo().Load(ctx, m.ID)
+		if err != nil {
+			return mapLoadErr(err)
+		}
+		if t.BatchID != b.ID || t.OrgID != b.OrgID || t.BUID != b.BUID || t.DeletedAt != nil || !todo.IsBatchable(todo.Status(t.Status)) {
+			return todoBatchConflict("member_changed")
+		}
+		if in.MemberRevs != nil && in.MemberRevs[m.ID] != t.Rev {
+			return todoStateChanged(t.Rev, t.UpdatedBy, "")
+		}
+	}
 	missingParams, missingBindings, err := s.checkBatchStart(ctx, b, in)
 	if err != nil {
 		return err
@@ -425,7 +445,7 @@ func (s *Service) validateBatchStart(ctx context.Context, b *store.TodoBatch, in
 	return nil
 }
 
-// checkBatchStart is the shared validation of startBatch and d13Start.
+// checkBatchStart is the shared validation of startBatch and freezeAndStart.
 func (s *Service) checkBatchStart(ctx context.Context, b *store.TodoBatch, in TodoBatchInput) ([]string, []string, error) {
 	workflowID := strings.TrimSpace(in.WorkflowID)
 	if workflowID == "" {
@@ -442,24 +462,33 @@ func (s *Service) checkBatchStart(ctx context.Context, b *store.TodoBatch, in To
 // first, with a machine-readable list of what is missing, so the person sees
 // what to fill in rather than a 500 from the engine (AC-32).
 func (s *Service) startBatch(ctx context.Context, b *store.TodoBatch, principal string, in TodoBatchInput) error {
-	repo := s.todosRepo()
 	workflowID := strings.TrimSpace(in.WorkflowID)
 	if err := s.validateBatchStart(ctx, b, in); err != nil {
 		return err
 	}
-	starter := s.todoStarter
-	if starter == nil {
-		starter = s.Start
+	repo := s.todosRepo()
+	scope, err := s.deliveryScope(ctx, b, in)
+	if err != nil {
+		return err
 	}
-	res, err := starter(ctx, b.OrgID, b.BUID, workflowID, principal, in.Parameters, in.Bindings, "todo-batch:"+b.ID)
+	var res *StartResult
+	if s.todoStarter != nil {
+		res, err = s.todoStarter(ctx, b.OrgID, b.BUID, workflowID, principal, in.Parameters, in.Bindings, "todo-batch:"+b.ID)
+	} else {
+		res, err = s.startScoped(ctx, b.OrgID, b.BUID, workflowID, principal, in.Parameters, in.Bindings, "todo-batch:"+b.ID, scope)
+	}
 	if err != nil {
 		return err
 	}
 	now := s.todoClock()
 	if err := s.mutateBatch(ctx, b, func(cur *store.TodoBatch) {
 		cur.State = "running"
+		cur.Goal, cur.Members = scope.Goal, scope.Members
 		cur.WorkflowID = workflowID
-		cur.Parameters = in.Parameters
+		cur.Parameters = res.Workflow.Parameters
+		if cur.Parameters == nil {
+			cur.Parameters = in.Parameters
+		}
 		cur.InstanceID = res.Workflow.ID
 		cur.StartedBy, cur.StartedAt = principal, &now
 		appendBatchChange(cur, now, "batch", string(BatchStart), principal, "", "frozen", "running",
@@ -467,18 +496,33 @@ func (s *Service) startBatch(ctx context.Context, b *store.TodoBatch, principal 
 	}); err != nil {
 		return err
 	}
+	linked := *b
+	linked.Goal, linked.Members = scope.Goal, scope.Members
+	if err := s.markDelivering(ctx, &linked, res.Workflow.ID, workflowID, principal, now); err != nil {
+		// The run already exists. The sweep retries missing links, not the launch.
+		return nil
+	}
+	_ = repo.CASBatch(ctx, b.ID, b.Rev+1, func(cur *store.TodoBatch) { cur.MembersLinked = true })
+	return nil
+}
+
+func (s *Service) markDelivering(ctx context.Context, b *store.TodoBatch, instanceID, workflowID, principal string, now time.Time) error {
+	repo := s.todosRepo()
 	for _, m := range b.Members {
 		t, err := repo.Load(ctx, m.ID)
 		if err != nil {
+			return err
+		}
+		if t.BatchID != b.ID || t.Status != string(todo.StatusSchedulable) || (t.Delivery != nil && t.Delivery.InstanceID == instanceID) {
 			continue
 		}
 		if err := repo.CAS(ctx, t.ID, t.Rev, func(cur *store.Todo) {
 			from := cur.Status
 			cur.Status = string(todo.StatusDelivering)
-			cur.Delivery = &store.TodoDelivery{InstanceID: res.Workflow.ID, WorkflowID: workflowID, StartedAt: now}
+			cur.Delivery = &store.TodoDelivery{Goal: b.Goal, InstanceID: instanceID, WorkflowID: workflowID, StartedAt: now}
 			cur.UpdatedBy, cur.UpdatedAt = principal, now
 			appendChange(cur, now, "batch", string(BatchStart), principal, "", from, cur.Status,
-				map[string]any{"batch_id": b.ID, "instance_id": res.Workflow.ID})
+				map[string]any{"batch_id": b.ID, "instance_id": instanceID, "workflow_id": workflowID, "goal": b.Goal, "member_rev": m.Rev})
 		}); err != nil {
 			return err
 		}
@@ -527,9 +571,7 @@ func (s *Service) CheckStartInputs(ctx context.Context, orgID, buID, workflowID 
 	return missingParams, missingBindings, nil
 }
 
-// settleTodoBatch is the write-back: a completed run finishes its todos, any
-// other outcome returns them to scheduled. It is idempotent; the second call
-// sees a batch that is no longer running.
+// Settle members before the batch so the sweep can retry a partial write.
 func (s *Service) settleTodoBatch(ctx context.Context, instanceID string) {
 	repo := s.todosRepo()
 	if repo == nil || instanceID == "" {
@@ -539,58 +581,100 @@ func (s *Service) settleTodoBatch(ctx context.Context, instanceID string) {
 	if err != nil || b.State != "running" {
 		return
 	}
-	state, ok := s.todoInstanceStateOf(ctx, instanceID)
-	// Only a terminal run settles the batch. The sweep runs every second, so
-	// reading "not completed" as "cancelled" would kill a batch one tick after
-	// it started (FR-9).
-	if !ok || !instanceSettled(state) {
-		return
-	}
-	completed := state == "completed"
-	now := s.todoClock()
-	target := "cancelled"
-	reason := "instance_" + state
-	if completed {
-		target, reason = "done", "instance_completed"
-	}
-	err = repo.CASBatch(ctx, b.ID, b.Rev, func(cur *store.TodoBatch) {
-		if cur.State != "running" {
+	if b.StartedAt != nil && !b.MembersLinked {
+		if err := s.markDelivering(ctx, b, instanceID, b.WorkflowID, b.StartedBy, *b.StartedAt); err != nil {
 			return
 		}
-		cur.State = target
-		cur.SettledAt = &now
-		cur.EndReason = reason
-		cur.UpdatedAt = now
-		appendBatchChange(cur, now, "batch", "settle", "engine", reason, "running", target, nil)
-	})
-	if err != nil && !errors.Is(err, ErrConflict) {
+		if err := repo.CASBatch(ctx, b.ID, b.Rev, func(cur *store.TodoBatch) { cur.MembersLinked = true }); err != nil {
+			return
+		}
+		b.Rev++
+	}
+	ending, ok := s.settlementFor(ctx, b)
+	if !ok {
 		return
+	}
+	now := s.todoClock()
+	target, reason := "cancelled", "instance_"+ending.state
+	if ending.state == "rejected" {
+		target = "rejected"
+		reason = "instance_rejected"
+	}
+	indexed := make(map[string]store.DeliveryResult, len(ending.results))
+	delivered := 0
+	for _, row := range ending.results {
+		indexed[row.TodoID] = row
+		if row.Result == "delivered" {
+			delivered++
+		}
+	}
+	if ending.state == "completed" {
+		if !ending.legacy && validateDeliveryRows(b.Members, ending.results) != nil {
+			return
+		}
+		switch {
+		case delivered == len(ending.results):
+			target = "done"
+		case delivered == 0:
+			target, reason = "undelivered", "none_delivered"
+		default:
+			target, reason = "partial", "partially_delivered"
+		}
 	}
 	for _, m := range b.Members {
 		t, lerr := repo.Load(ctx, m.ID)
 		if lerr != nil {
-			continue
+			return
 		}
-		if todo.Status(t.Status) != todo.StatusDelivering {
+		if t.BatchID != b.ID || todo.Status(t.Status) != todo.StatusDelivering {
 			continue
 		}
 		if t.Delivery == nil || t.Delivery.InstanceID != instanceID {
 			continue
 		}
+		row, explicit := indexed[m.ID]
+		result := ending.state
+		if explicit {
+			result = row.Result
+		}
 		to := todo.StatusSchedulable
-		if completed {
+		if result == "delivered" || (ending.legacy && result == "completed") {
 			to = todo.StatusDone
 		}
-		_ = repo.CAS(ctx, t.ID, t.Rev, func(cur *store.Todo) {
+		detail := map[string]any{"batch_id": b.ID, "instance_id": b.InstanceID, "task_id": ending.terminal, "workflow_id": b.WorkflowID, "result": result, "goal": b.Goal, "evidence": row.Evidence, "member_rev": m.Rev}
+		if err := repo.CAS(ctx, t.ID, t.Rev, func(cur *store.Todo) {
 			from := cur.Status
 			cur.Status = string(to)
+			if to != todo.StatusDone {
+				cur.BatchID = ""
+			}
 			if cur.Delivery != nil {
 				cur.Delivery.SettledAt = &now
+				cur.Delivery.Result = result
+				cur.Delivery.TaskID = ending.terminal
+				cur.Delivery.Evidence = row.Evidence
 			}
 			cur.UpdatedBy, cur.UpdatedAt = "engine", now
-			appendChange(cur, now, "batch", "settle", "engine", reason, from, cur.Status, map[string]any{"batch_id": b.ID})
-		})
+			appendChange(cur, now, "batch", "settle", "engine", "instance_"+result, from, cur.Status, detail)
+		}); err != nil {
+			return
+		}
 	}
+
+	_ = repo.CASBatch(ctx, b.ID, b.Rev, func(cur *store.TodoBatch) {
+		if cur.State != "running" {
+			return
+		}
+		cur.State = target
+		cur.Results = make([]store.DeliveryResult, len(ending.results))
+		for i, row := range ending.results {
+			cur.Results[i] = store.DeliveryResult{TodoID: row.TodoID, Result: row.Result}
+		}
+		cur.SettledAt = &now
+		cur.EndReason = reason
+		cur.UpdatedAt = now
+		appendBatchChange(cur, now, "batch", "settle", "engine", reason, "running", target, nil)
+	})
 }
 
 // sweepTodos is the fallback: a hook that did not run (crash, restart, an
@@ -609,18 +693,6 @@ func (s *Service) sweepTodos(ctx context.Context) {
 	}
 }
 
-func (s *Service) todoInstanceStateOf(ctx context.Context, id string) (string, bool) {
-	if s.todoInstanceState != nil {
-		return s.todoInstanceState(ctx, id)
-	}
-	if s.Store != nil {
-		if wf, ok := s.Store.LoadWorkflow(id); ok {
-			return wf.State, true
-		}
-	}
-	return "", false
-}
-
 // newTodoID is random, not clock-based: two concurrent creates must not share
 // an id even when they land in the same nanosecond.
 func newTodoID(prefix string) string {
@@ -635,7 +707,7 @@ func newTodoID(prefix string) string {
 // and "waiting_child" are alive; an unknown state is not a reason to cancel.
 func instanceSettled(state string) bool {
 	switch state {
-	case "completed", "failed", "cancelled":
+	case "completed", "failed", "cancelled", "rejected":
 		return true
 	}
 	return false
