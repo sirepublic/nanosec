@@ -69,6 +69,14 @@ func (m *MongoPort) Migrate(ctx context.Context) ([]string, error) {
 		if err := json.Unmarshal(raw, &spec); err != nil {
 			return applied, fmt.Errorf("%s: %w", name, err)
 		}
+		// The unique idempotency index cannot be built over rows that a racing
+		// start left behind; the oldest row keeps the key and the duplicates lose
+		// it before the index is created.
+		if name == "014_idempotent_start.json" {
+			if err := m.dedupeWorkflowIdempotency(ctx); err != nil {
+				return applied, fmt.Errorf("%s: dedupe idempotency: %w", name, err)
+			}
+		}
 		for coll, names := range spec.DropIndexes {
 			for _, idx := range names {
 				if err := m.db.Collection(coll).Indexes().DropOne(ctx, idx); err != nil {
@@ -101,6 +109,9 @@ func (m *MongoPort) Migrate(ctx context.Context) ([]string, error) {
 				if ix.ExpireAfterSeconds != nil {
 					opts.SetExpireAfterSeconds(*ix.ExpireAfterSeconds)
 				}
+				if ix.PartialFilterExpression != nil {
+					opts.SetPartialFilterExpression(ix.PartialFilterExpression)
+				}
 				models = append(models, mongo.IndexModel{Keys: keyDoc(ix.Keys), Options: opts})
 			}
 			if _, err := m.db.Collection(coll).Indexes().CreateMany(ctx, models); err != nil {
@@ -115,6 +126,47 @@ func (m *MongoPort) Migrate(ctx context.Context) ([]string, error) {
 		applied = append(applied, id)
 	}
 	return applied, nil
+}
+
+// dedupeWorkflowIdempotency clears duplicate idempotency keys before the
+// unique index can be built. A racing start before that index existed could
+// leave several rows on one key: the earliest row keeps it, later duplicates
+// lose it so an honest replay can never match them.
+func (m *MongoPort) dedupeWorkflowIdempotency(ctx context.Context) error {
+	coll := m.db.Collection("bu_workflows")
+	cur, err := coll.Find(ctx, bson.M{"idempotency_key": bson.M{"$exists": true, "$ne": ""}},
+		options.Find().SetProjection(bson.M{"_id": 1, "org_id": 1, "idempotency_key": 1}).
+			SetSort(bson.D{{Key: "started_at", Value: 1}, {Key: "_id", Value: 1}}))
+	if err != nil {
+		return err
+	}
+	defer cur.Close(ctx)
+	seen := map[string]bool{}
+	var dup []any
+	for cur.Next(ctx) {
+		var row struct {
+			ID    string `bson:"_id"`
+			OrgID string `bson:"org_id"`
+			Key   string `bson:"idempotency_key"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			return err
+		}
+		k := row.OrgID + "\x00" + row.Key
+		if seen[k] {
+			dup = append(dup, row.ID)
+			continue
+		}
+		seen[k] = true
+	}
+	if err := cur.Err(); err != nil {
+		return err
+	}
+	if len(dup) == 0 {
+		return nil
+	}
+	_, err = coll.UpdateMany(ctx, bson.M{"_id": bson.M{"$in": dup}}, bson.M{"$unset": bson.M{"idempotency_key": ""}})
+	return err
 }
 
 // Status lists the migration ids already recorded for this module.
