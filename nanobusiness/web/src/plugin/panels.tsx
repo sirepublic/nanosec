@@ -25,9 +25,13 @@ import { StartRunDialog } from '../components/StartRunDialog'
 import { SplitHandle } from '../components/SplitHandle'
 import { TodoDetail } from '../components/todo/TodoDetail'
 import { TodoForm } from '../components/todo/TodoForm'
+import { TodoBatches } from '../components/todo/TodoBatches'
+import { TodoMembers } from '../components/todo/TodoMembers'
+import { TodoStats } from '../components/todo/TodoStats'
 import { PartitionTabs } from '../components/workbench/PartitionTabs'
 import { RunCard } from '../components/workbench/RunCard'
 import { RunDetail } from '../components/workbench/RunDetail'
+import { TodoContentTabs } from '../components/workbench/TodoContentTabs'
 import { TodoPartition } from '../components/workbench/TodoPartition'
 import { CronPartition } from '../components/workbench/CronPartition'
 import { CronTaskDetail } from '../components/workbench/CronTaskDetail'
@@ -40,7 +44,9 @@ import { readSelectedUnit, resolveUnit, writeSelectedUnit } from '../lib/unitSel
 import {
   clearCurrent,
   defaultWorkbenchState,
+  isListView,
   runQuery,
+  statsListConditions,
   switchPartition,
   todoQuery,
   type Partition,
@@ -121,6 +127,16 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     ctx.toast.error(message)
   }
 
+  const reloadBatches = async () => {
+    if (!unit) return
+    try {
+      const res = await todoApi.batches({ org: unit.org_id, bu: unit.bu_id })
+      setBatches(res.batches ?? [])
+    } catch (err) {
+      report(err)
+    }
+  }
+
   // Units once: the picker is small and does not change while the panel is open.
   useEffect(() => {
     let alive = true
@@ -156,13 +172,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     setDetail(null)
     setError('')
     setFallbackDone(false)
-    let active = true
     setBatches([])
-    todoApi
-      .batches({ org: unit.org_id, bu: unit.bu_id })
-      .then((res) => { if (active) setBatches(res.batches ?? []) })
-      .catch(() => { if (active) setBatches([]) })
-    return () => { active = false }
+    void reloadBatches()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unit?.org_id, unit?.bu_id, ctx.userId])
 
@@ -180,10 +191,24 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
   const todoDep = JSON.stringify(todoQuery(state))
   const todos = useBuResource(
     () =>
-      unit
+      unit && isListView(state.todo.content)
         ? todoApi.list({ org: unit.org_id, bu: unit.bu_id }, { ...todoQuery(state), page: todoPage + 1, limit: TODO_PAGE_SIZE })
         : Promise.resolve(null),
-    [unit?.org_id, unit?.bu_id, todoDep, todoPage],
+    [unit?.org_id, unit?.bu_id, todoDep, todoPage, state.todo.content],
+  )
+  const stats = useBuResource(
+    () =>
+      unit && state.todo.content === 'stats'
+        ? todoApi.stats({ org: unit.org_id, bu: unit.bu_id })
+        : Promise.resolve(null),
+    [unit?.org_id, unit?.bu_id, state.todo.content],
+  )
+  const members = useBuResource(
+    () =>
+      unit && state.todo.content === 'members'
+        ? todoApi.members({ org: unit.org_id, bu: unit.bu_id })
+        : Promise.resolve(null),
+    [unit?.org_id, unit?.bu_id, state.todo.content],
   )
   const runs = useBuResource(
     () =>
@@ -204,6 +229,9 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
   )
   useVisiblePoll(() => {
     todos.reload()
+    if (state.partition === 'todo' && state.todo.content === 'batches') void reloadBatches()
+    if (state.partition === 'todo' && state.todo.content === 'stats') stats.reload()
+    if (state.partition === 'todo' && state.todo.content === 'members') members.reload()
     if (unit?.home) runs.reload()
     if (selectedRun) instance.reload()
   }, 5000)
@@ -361,13 +389,12 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     try {
       const created = await todoApi.createBatch({ org: unit.org_id, bu: unit.bu_id }, name, memberIds)
       setLaunch(created)
-      const [fresh, history, batchList] = await Promise.all([
+      const [fresh, history] = await Promise.all([
         todoApi.get(detail.todo.id),
         todoApi.history(detail.todo.id),
-        todoApi.batches({ org: unit.org_id, bu: unit.bu_id }),
       ])
       setDetail({ todo: fresh, changes: history.changes ?? [] })
-      setBatches(batchList.batches ?? [])
+      await reloadBatches()
       todos.reload()
     } catch (err) {
       report(err)
@@ -382,6 +409,32 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     try {
       await todoApi.act(detail.todo.id, action, input)
       await summarize(detail.todo)
+    } catch (err) {
+      report(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onBatchCreate = async (name: string) => {
+    if (!unit) return
+    setBusy(true)
+    try {
+      await todoApi.createBatch({ org: unit.org_id, bu: unit.bu_id }, name)
+      await reloadBatches()
+    } catch (err) {
+      report(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onBatchAct = async (batch: ApiBatch, action: string, input: Record<string, unknown>) => {
+    setBusy(true)
+    try {
+      await todoApi.batchAct(batch.id, action, input)
+      await reloadBatches()
+      todos.reload()
     } catch (err) {
       report(err)
     } finally {
@@ -580,9 +633,7 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
   const refreshDelivery = () => {
     todos.reload()
     runs.reload()
-    if (unit) void todoApi.batches({ org: unit.org_id, bu: unit.bu_id })
-      .then((response) => setBatches(response.batches ?? []))
-      .catch(report)
+    void reloadBatches()
     if (detail) void openTodo(detail.todo)
   }
 
@@ -657,11 +708,14 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
     </div>
   )
 
+  const splitLayout = state.partition !== 'todo' || isListView(state.todo.content)
+
   return (
     <div data-bu-face="task-panel" className="flex h-full min-h-0 flex-col text-sm">
       {/* Header budget (L-2): at 682px (content 666) the worst case — English
-          labels with 3-digit counts, backlog filters (284), actions and a 64px
-          search floor — is 656.5px; 9.5px is all the slack there is. */}
+          labels with 3-digit counts, backlog filters (140), actions and a 64px
+          search floor — keeps the row comfortably; the content tabs and the new
+          filters live below or in the popover. */}
       <div data-workbench-header="" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5">
         <PartitionTabs
           partition={state.partition}
@@ -674,7 +728,6 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
         <WorkbenchFilters
           ui={ui}
           partition={state.partition}
-          role={unit?.role ?? 'member'}
           todo={state.todo}
           runState={state.run.state}
           onTodo={onTodoConditions}
@@ -685,26 +738,44 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
         <WorkbenchActions
           ui={ui}
           partition={state.partition}
-          unit={unit}
           query={queryInput}
           onQuery={setQueryInput}
           onEnter={() => setState((current) => ({ ...current, keyword: queryInput }))}
           onNew={onNew}
-          onManage={() => {
-            if (!unit) return
-            ctx.navigate(`/business/todos?org_id=${encodeURIComponent(unit.org_id)}&bu_id=${encodeURIComponent(unit.bu_id)}`)
-          }}
           t={t}
         />
       </div>
+      {state.partition === 'todo' && (
+        <TodoContentTabs
+          content={state.todo.content}
+          role={unit?.role ?? 'member'}
+          onContent={(content) => onTodoConditions({ content })}
+          t={t}
+        />
+      )}
+      {state.partition === 'todo' && state.todo.archived === 'include' ? (
+        <p data-todo-full-notice="" className="border-b px-2 py-1 text-xs text-muted-foreground">
+          {t('bu.todo.filter.fullNotice')}
+        </p>
+      ) : null}
       {error && <div className="m-2 rounded-md border border-danger/40 p-2 text-xs text-danger">{error}</div>}
 
       <div
         ref={setGridEl}
         style={{ '--bu-split': `${split}px` } as CSSProperties}
-        className="relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--bu-split)_minmax(0,1fr)]"
+        className={
+          splitLayout
+            ? 'relative grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[var(--bu-split)_minmax(0,1fr)]'
+            : 'relative grid min-h-0 flex-1 grid-cols-1'
+        }
       >
-        <div className="flex min-h-0 flex-col md:border-r max-md:max-h-72 max-md:border-b">
+        <div
+          className={
+            splitLayout
+              ? 'flex min-h-0 flex-col md:border-r max-md:max-h-72 max-md:border-b'
+              : 'flex min-h-0 flex-col'
+          }
+        >
           {units.length === 0 && state.partition !== 'cron' && (
             <p data-unit-none="" className="border-b px-2 py-1.5 text-xs text-muted-foreground">
               {t('bu.panel.unit.none')}
@@ -714,16 +785,71 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
             data-partition-pane="todo"
             className={state.partition === 'todo' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
           >
-            <TodoPartition
-              conditions={state.todo}
-              todos={todoRows}
-              total={todoTotal}
-              page={todoPage + 1}
-              limit={TODO_PAGE_SIZE}
-              onOpen={openTodo}
-              onPage={(delta) => setTodoPage((current) => Math.max(0, current + delta))}
-              t={t}
-            />
+            {isListView(state.todo.content) ? (
+              <TodoPartition
+                conditions={state.todo}
+                todos={todoRows}
+                total={todoTotal}
+                page={todoPage + 1}
+                limit={TODO_PAGE_SIZE}
+                onOpen={openTodo}
+                onPage={(delta) => setTodoPage((current) => Math.max(0, current + delta))}
+                t={t}
+              />
+            ) : state.todo.content === 'batches' ? (
+              <div data-todo-pane="batches" className="flex min-h-0 flex-1 overflow-y-auto p-2">
+                <TodoBatches
+                  batches={batches}
+                  canManage={unit?.role === 'owner'}
+                  busy={busy}
+                  onStart={setLaunch}
+                  onViewRun={setLinkedRun}
+                  onCreate={onBatchCreate}
+                  onAct={onBatchAct}
+                  t={t}
+                />
+              </div>
+            ) : state.todo.content === 'stats' ? (
+              <div data-todo-pane="stats" className="flex min-h-0 flex-1 overflow-y-auto p-2">
+                {stats.data ? (
+                  <TodoStats
+                    stats={stats.data}
+                    onOpenList={() => {
+                      setState((current) => ({ ...current, todo: statsListConditions(current.todo) }))
+                      setTodoPage(0)
+                    }}
+                    t={t}
+                  />
+                ) : null}
+              </div>
+            ) : state.todo.content === 'members' ? (
+              <div data-todo-pane="members" className="flex min-h-0 flex-1 overflow-y-auto p-2">
+                <TodoMembers
+                  members={members.data?.members ?? []}
+                  canManage={unit?.role === 'owner'}
+                  busy={busy}
+                  onAdd={(principal) => {
+                    if (!unit) return
+                    todoApi.addMember({ org: unit.org_id, bu: unit.bu_id }, principal)
+                      .then(() => members.reload())
+                      .catch(report)
+                  }}
+                  onRemove={(principal) => {
+                    if (!unit) return
+                    todoApi.removeMember({ org: unit.org_id, bu: unit.bu_id }, principal)
+                      .then(() => members.reload())
+                      .catch(report)
+                  }}
+                  onTriage={(principal, on) => {
+                    if (!unit) return
+                    todoApi.setTriage({ org: unit.org_id, bu: unit.bu_id }, principal, on)
+                      .then(() => members.reload())
+                      .catch(report)
+                  }}
+                  t={t}
+                />
+              </div>
+            ) : null}
           </div>
           <div
             data-partition-pane="run"
@@ -750,7 +876,7 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
             />
           </div>
         </div>
-        <div className="flex min-h-0 flex-col overflow-hidden">
+        <div className={splitLayout ? 'flex min-h-0 flex-col overflow-hidden' : 'hidden'}>
           <div
             data-partition-detail="todo"
             className={state.partition === 'todo' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}
@@ -770,13 +896,15 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
             {cronDetail}
           </div>
         </div>
-        <SplitHandle
-          width={split}
-          containerWidth={containerWidth}
-          onChange={setSplit}
-          label={t('bu.panel.splitLabel')}
-          hint={t('bu.panel.splitHint')}
-        />
+        {splitLayout && (
+          <SplitHandle
+            width={split}
+            containerWidth={containerWidth}
+            onChange={setSplit}
+            label={t('bu.panel.splitLabel')}
+            hint={t('bu.panel.splitHint')}
+          />
+        )}
       </div>
 
       <ui.Dialog open={todoCreating} onOpenChange={(open: boolean) => setTodoCreating(open)}>

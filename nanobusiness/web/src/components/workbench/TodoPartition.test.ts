@@ -31,7 +31,7 @@ describe('workbench todo partition', () => {
     expect(source).toMatch(/\n\s+pinned\n\s+todos=/)
     expect(source).toContain('onOpen={onOpen}')
     expect(source).toContain('onPage={onPage}')
-    expect(source).toContain('emptyKey={listEmptyKey(conditions.view, conditions.state, \'exclude\')}')
+    expect(source).toContain("emptyKey={listEmptyKey(conditions.content, conditions.state, conditions.archived)}")
   })
 
   it('pane is a flex column', () => {

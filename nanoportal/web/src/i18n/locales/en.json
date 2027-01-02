@@ -1717,6 +1717,12 @@
         "none": "No unit to open yet"
       },
       "manage": "Manage",
+      "filters": {
+        "open": "Filters"
+      },
+      "content": {
+        "label": "Backlog contents"
+      },
       "crossOrg": "This unit belongs to another organisation; the tasks partition does not apply",
       "todo": {
         "search": "Search backlog",
@@ -2502,6 +2508,7 @@
       },
       "filter": {
         "archived": {
+          "label": "Archived",
           "exclude": "Hide archived",
           "only": "Archived only"
         },

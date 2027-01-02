@@ -1717,6 +1717,12 @@
         "none": "还没有可打开的业务单元"
       },
       "manage": "管理",
+      "filters": {
+        "open": "筛选"
+      },
+      "content": {
+        "label": "待办内容"
+      },
       "crossOrg": "该单元属于其它组织，任务分区不适用",
       "todo": {
         "search": "搜索待办",
@@ -2502,6 +2508,7 @@
       },
       "filter": {
         "archived": {
+          "label": "归档",
           "exclude": "不含归档",
           "only": "只看归档"
         },

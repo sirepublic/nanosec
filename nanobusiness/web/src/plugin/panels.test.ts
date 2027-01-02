@@ -59,7 +59,7 @@ describe('workbench header and shared controls', () => {
     // The remembered-unit resolution (D-1) stays: only the picker is gone.
     expect(source).toContain('resolveUnit(')
     expect(source).toContain('readSelectedUnit(')
-    expect(read('../components/workbench/WorkbenchActions.tsx')).toContain('data-manage')
+    expect(read('../components/workbench/WorkbenchActions.tsx')).not.toContain('data-manage')
   })
 
   it('header order is tabs, filters, actions', () => {
@@ -81,7 +81,7 @@ describe('workbench header and shared controls', () => {
     const actions = read('../components/workbench/WorkbenchActions.tsx')
     expect(filters).toContain('max-sm:order-3')
     expect(filters).toContain('max-sm:basis-full')
-    expect(actions).toContain('min-w-[136px]')
+    expect(actions).toContain('min-w-[100px]')
     expect(actions).toContain('min-w-[64px] max-w-[240px] flex-1')
   })
 
@@ -103,7 +103,7 @@ describe('workbench header and shared controls', () => {
     const filters = read('../components/workbench/WorkbenchFilters.tsx')
     expect(filters).toContain('max-sm:order-3')
     expect(filters).toContain('max-sm:basis-full')
-    expect(read('../components/workbench/WorkbenchActions.tsx')).toContain('min-w-[136px]')
+    expect(read('../components/workbench/WorkbenchActions.tsx')).toContain('min-w-[100px]')
   })
 
   it('one keyword state feeds both partitions', () => {
@@ -195,6 +195,8 @@ describe('workbench todo and run controls', () => {
       '../components/workbench/TodoPartition.tsx',
       '../components/todo/TodoForm.tsx',
       '../components/todo/TodoDetail.tsx',
+      '../components/workbench/TodoFilterPopover.tsx',
+      '../components/workbench/TodoContentTabs.tsx',
       '../components/StartRunDialog.tsx',
     ]) {
       expect(read(rel), rel).not.toContain('<select')
@@ -246,11 +248,13 @@ describe('workbench cron partition wiring', () => {
     expect(source).toContain('reloadCron(res.task.id)')
   })
 
-  it('manage still opens the backlog page', () => {
-    expect(source).toContain('/business/todos?org_id=')
+  it('the panel no longer links to the backlog page', () => {
+    expect(source).not.toContain('/business/todos')
+    expect(source).not.toContain('ctx.navigate(')
     const actions = read('../components/workbench/WorkbenchActions.tsx')
-    expect(actions).toContain('data-manage')
-    expect(actions).toContain("aria-label={t('bu.panel.manage')}")
+    expect(actions).not.toContain('data-manage')
+    expect(actions).not.toContain('onManage')
+    expect(actions).not.toContain('bu.panel.manage')
   })
 
   it('start dialog and todo create action still wired', () => {
@@ -258,8 +262,10 @@ describe('workbench cron partition wiring', () => {
     expect(source).toContain('onStarted')
     expect(source).toContain('todoApi.create(')
     const filters = read('../components/workbench/WorkbenchFilters.tsx')
-    expect(filters).toContain('onTodo({ state:')
     expect(filters).toContain('onTodo({ priority:')
+    expect(filters).not.toContain('onTodo({ state:')
+    const popover = read('../components/workbench/TodoFilterPopover.tsx')
+    expect(popover).toContain('onTodo({ state:')
   })
 })
 
