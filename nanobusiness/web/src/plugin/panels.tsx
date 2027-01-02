@@ -753,7 +753,7 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
           t={t}
         />
       )}
-      {state.partition === 'todo' && state.todo.archived === 'include' ? (
+      {state.partition === 'todo' && isListView(state.todo.content) && state.todo.archived === 'include' ? (
         <p data-todo-full-notice="" className="border-b px-2 py-1 text-xs text-muted-foreground">
           {t('bu.todo.filter.fullNotice')}
         </p>
@@ -815,7 +815,8 @@ export function TasksPanel({ ctx }: { ctx: PanelContext }) {
                   <TodoStats
                     stats={stats.data}
                     onOpenList={() => {
-                      setState((current) => ({ ...current, todo: statsListConditions(current.todo) }))
+                      setState((current) => ({ ...current, keyword: '', todo: statsListConditions(current.todo) }))
+                      setQueryInput('')
                       setTodoPage(0)
                     }}
                     t={t}

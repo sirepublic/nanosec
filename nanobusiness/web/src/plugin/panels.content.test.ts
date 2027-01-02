@@ -112,10 +112,19 @@ describe('statistics and members panes', () => {
   })
 
   it('the full-list notice shows only when archived is include', () => {
-    expect(source).toContain("state.todo.archived === 'include'")
+    expect(source).toContain("state.partition === 'todo' && isListView(state.todo.content) && state.todo.archived === 'include'")
     expect(source).toContain("t('bu.todo.filter.fullNotice')")
     expect(source).toContain('data-todo-full-notice')
     expect(source).toContain('statsListConditions(current.todo)')
+  })
+
+  it('opening the list from statistics clears the keyword and the input', () => {
+    const at = source.indexOf('onOpenList={()')
+    const slice = source.slice(at, source.indexOf('t={t}', at))
+    expect(slice).toContain('statsListConditions(current.todo)')
+    expect(slice).toContain("keyword: ''")
+    expect(slice).toContain("setQueryInput('')")
+    expect(slice).toContain('setTodoPage(0)')
   })
 
   it('members pane is the shared TodoMembers', () => {
