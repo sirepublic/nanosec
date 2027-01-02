@@ -8,6 +8,7 @@
 
 import { authorizedFetch } from './fetch'
 import { withTaskKeys, type RawInstanceTask } from './instanceTasks'
+import type { InstanceSpec } from './runGraph'
 import {
   verdictField, verdictFor, verdictRows, verdictTargets, type AssetAccess, type Verdict,
 } from './assetVerdict'
@@ -168,7 +169,7 @@ export type InstanceTask = {
 }
 export type InstanceData = {
   workflow: { id: string; bu_id: string; workflow_id: string; state: string; started_at: string; ended_at?: string; terminal_task_id?: string }
-  version?: { id?: string; spec?: { tasks?: { id: string; title?: string }[] } }
+  version?: { id?: string; spec?: InstanceSpec | null }
   tasks: InstanceTask[]
 }
 export type InboxData = { rows: InboxRow[] }

@@ -106,7 +106,9 @@ describe('business i18n keys', () => {
       'bu.panel.waiting',
       'bu.panel.neverStarted',
       'bu.panel.filter.label',
-      'bu.panel.stage.label',
+      'bu.panel.run.graph.label',
+      'bu.panel.run.node.current',
+      'bu.panel.run.node.selected',
       'bu.panel.task.untitled',
       'bu.panel.filters.open',
       'bu.panel.content.label',
@@ -266,7 +268,9 @@ describe('business i18n keys', () => {
     expect(zh['bu.panel.filter.cancelled']).toBe('已叫停')
     expect(zh['bu.panel.filter.all']).toBe('全部')
     expect(zh['bu.panel.filter.label']).toBe('流程状态')
-    expect(zh['bu.panel.stage.label']).toBe('阶段')
+    expect(zh['bu.panel.run.graph.label']).toBe('流程节点图')
+    expect(zh['bu.panel.run.node.current']).toBe('当前')
+    expect(zh['bu.panel.run.node.selected']).toBe('选中')
     expect(zh['bu.panel.task.untitled']).toBe('未命名')
     expect(zh['bu.todo.filter.all']).toBe('全部')
     expect(zh['bu.todo.filter.unset']).toBe('未定')
