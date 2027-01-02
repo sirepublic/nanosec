@@ -1,27 +1,25 @@
-import type { ApiUnit } from '../../lib/todoApi'
 import type { Partition } from '../../lib/workbenchFilters'
 import type { UiKit } from '../SelectField'
 
 type Props = {
   ui: UiKit
   partition: Partition
-  unit?: ApiUnit
   query: string
   onQuery: (value: string) => void
   onEnter: () => void
   onNew: () => void
-  onManage: () => void
   t: (key: string, options?: Record<string, unknown>) => string
 }
 
-// The right-hand group of the header's first row: manage (backlog page), the
-// one plus that takes the current partition's new action, and the shared
-// search box — search is always rightmost and takes the remaining width, with
-// a 64px floor so the worst-case English row still fits (L-2).
-const ACTIONS_CLASS = 'flex min-w-[136px] flex-1 items-center justify-end gap-1'
+// The right-hand group of the header's first row: the one plus that takes the
+// current partition's new action and the shared search box — search is always
+// rightmost and takes the remaining width, with a 64px floor so the worst-case
+// English row still fits (L-2). The manage arrow is gone: the backlog is
+// managed inside the panel now (D-1).
+const ACTIONS_CLASS = 'flex min-w-[100px] flex-1 items-center justify-end gap-1'
 
 export function WorkbenchActions({
-  ui, partition, unit, query, onQuery, onEnter, onNew, onManage, t,
+  ui, partition, query, onQuery, onEnter, onNew, t,
 }: Props) {
   const placeholderKey =
     partition === 'todo'
@@ -37,19 +35,6 @@ export function WorkbenchActions({
         : 'bu.cron.new'
   return (
     <div data-workbench-actions="" className={ACTIONS_CLASS}>
-      {unit && unit.home ? (
-        <ui.Button
-          data-manage=""
-          size="icon"
-          variant="outline"
-          className="h-8 w-8 shrink-0"
-          aria-label={t('bu.panel.manage')}
-          title={t('bu.panel.manage')}
-          onClick={onManage}
-        >
-          <span aria-hidden="true">↗</span>
-        </ui.Button>
-      ) : null}
       <ui.Button
         data-workbench-new=""
         size="icon"

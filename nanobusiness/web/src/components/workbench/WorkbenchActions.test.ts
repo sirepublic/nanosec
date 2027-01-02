@@ -14,21 +14,26 @@ const locate = (locale: string) =>
   )
 
 describe('workbench shared actions', () => {
-  it('actions order is manage, plus, search', () => {
+  it('actions are plus and search only', () => {
     expect(source).toContain('data-workbench-actions')
-    expect(source).toContain('min-w-[136px] flex-1 items-center justify-end gap-1')
-    expect(source.indexOf('data-manage')).toBeGreaterThan(-1)
-    expect(source.indexOf('data-manage')).toBeLessThan(source.indexOf('data-workbench-new'))
+    expect(source).toContain('min-w-[100px] flex-1 items-center justify-end gap-1')
+    expect(source).not.toContain('data-manage')
+    expect(source).not.toContain('onManage')
+    expect(source).not.toContain('bu.panel.manage')
+    expect(source).not.toContain('ApiUnit')
+    expect(source).not.toContain('unit && unit.home')
+    expect((source.match(/data-workbench-new/g) ?? []).length).toBe(1)
+    expect((source.match(/data-workbench-search/g) ?? []).length).toBe(1)
     expect(source.indexOf('data-workbench-new')).toBeLessThan(source.indexOf('data-workbench-search'))
     expect(source).toContain('min-w-[64px] max-w-[240px] flex-1')
-    expect((source.match(/data-workbench-search/g) ?? []).length).toBe(1)
   })
 
-  it('manage is a named icon button shown only for the home unit', () => {
-    expect(source).toContain('unit && unit.home')
-    expect(source).toContain("aria-label={t('bu.panel.manage')}")
-    expect(source).toContain("title={t('bu.panel.manage')}")
+  it('the plus is a named icon button carrying a partition action', () => {
+    expect(source).toContain('data-workbench-new')
     expect(source).toContain('h-8 w-8 shrink-0')
+    expect(source).toContain('aria-label={t(newKey)}')
+    expect(source).toContain('title={t(newKey)}')
+    expect(source).toContain('onClick={onNew}')
     expect(source).toContain('aria-hidden="true"')
   })
 

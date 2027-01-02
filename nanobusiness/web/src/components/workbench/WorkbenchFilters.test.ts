@@ -9,18 +9,16 @@ const todoBranch = source.slice(todoStart, runStart)
 const runBranch = source.slice(runStart)
 
 describe('workbench shared filters', () => {
-  it('todo renders status, priority and view selects', () => {
-    expect(todoBranch).toContain('data-todo-state-filter')
-    expect(todoBranch).toContain("ariaLabel={t('bu.todo.field.status')}")
-    expect(todoBranch).toContain('w-20')
+  it('todo renders the priority select and the shared filter popover only', () => {
     expect(todoBranch).toContain('data-todo-priority')
     expect(todoBranch).toContain("ariaLabel={t('bu.todo.filter.priority')}")
     expect(todoBranch).toContain('w-[68px]')
-    expect(todoBranch).toContain('data-todo-view-select')
-    expect(todoBranch).toContain("ariaLabel={t('bu.todo.tabs.label')}")
-    expect(todoBranch).toContain('w-[92px]')
+    expect(todoBranch).toContain('<TodoFilterPopover ui={ui} todo={todo} onTodo={onTodo} t={t} />')
+    expect(todoBranch).not.toContain('data-todo-state-filter')
+    expect(todoBranch).not.toContain('data-todo-view-select')
+    expect(todoBranch).not.toContain('LIST_STATUS_OPTIONS')
+    expect(todoBranch).not.toContain('visibleViews')
     expect(todoBranch).not.toContain('data-run-filter')
-    expect(todoBranch).toContain('LIST_STATUS_OPTIONS.map')
   })
 
   it('run renders the four-option state select only', () => {
@@ -42,10 +40,10 @@ describe('workbench shared filters', () => {
   it('filter widths fit the budget', () => {
     expect((source.match(/data-workbench-filters/g) ?? []).length).toBe(2)
     expect(source).toContain('flex shrink-0 items-center gap-1 max-sm:order-3 max-sm:basis-full')
-    expect(source).toContain('w-20')
     expect(source).toContain('w-[68px]')
-    expect(source).toContain('w-[92px]')
     expect(source).toContain('w-24')
+    expect(source).not.toContain('w-20')
+    expect(source).not.toContain('w-[92px]')
   })
 
   it('clear is an icon button named by bu.panel.clear', () => {
@@ -58,10 +56,12 @@ describe('workbench shared filters', () => {
     expect((source.match(/data-workbench-clear/g) ?? []).length).toBe(1)
   })
 
-  it('todo view select lists the visible views', () => {
-    expect(todoBranch).toContain('visibleViews(role)')
-    expect(todoBranch).toContain('t(`bu.todo.tab.${view}`)')
-    expect(todoBranch).toContain('onTodo({ view })')
+  it('todo filter area no longer carries a status single select or a view dropdown', () => {
+    expect(source).not.toContain('data-todo-state-filter')
+    expect(source).not.toContain('data-todo-view-select')
+    expect(source).not.toContain('role: string')
+    expect(source).not.toContain('LIST_STATUS_OPTIONS')
+    expect(source).not.toContain('visibleViews')
   })
 
   it('run state select calls onRunState', () => {

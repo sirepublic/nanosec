@@ -108,6 +108,9 @@ describe('business i18n keys', () => {
       'bu.panel.filter.label',
       'bu.panel.stage.label',
       'bu.panel.task.untitled',
+      'bu.panel.filters.open',
+      'bu.panel.content.label',
+      'bu.todo.filter.archived.label',
     ]
     for (const key of panelKeys) {
       expect(zh[key], `zh missing ${key}`).toBeTruthy()

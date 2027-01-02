@@ -28,7 +28,7 @@ export function TodoPartition({ conditions, todos, total, page, limit, onOpen, o
         limit={limit}
         onOpen={onOpen}
         onPage={onPage}
-        emptyKey={listEmptyKey(conditions.view, conditions.state, 'exclude')}
+        emptyKey={listEmptyKey(conditions.content, conditions.state, conditions.archived)}
         t={t}
       />
     </div>
