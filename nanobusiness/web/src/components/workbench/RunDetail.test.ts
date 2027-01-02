@@ -6,12 +6,12 @@ const source = readFileSync(fileURLToPath(new URL('./RunDetail.tsx', import.meta
 const list = readFileSync(fileURLToPath(new URL('./RunTaskList.tsx', import.meta.url)), 'utf8')
 
 describe('workbench run detail', () => {
-  it('sections come in title, status, fields, tasks order', () => {
+  it('sections come in title, status, fields, tasks, detail order', () => {
     const order = [
       'data-run-title',
       'data-run-statusbar',
       'data-run-fields',
-      '<RunTaskList',
+      'data-run-section="tasks"',
       'data-run-task-detail',
     ].map((marker) => source.indexOf(marker))
     for (const at of order) expect(at).toBeGreaterThan(-1)
@@ -22,15 +22,38 @@ describe('workbench run detail', () => {
     expect(list).toContain('<ul data-run-tasks=""')
   })
 
-  it('history runs render the same sections', () => {
-    expect(source).not.toContain('{isHistory(run.state) ?')
-    expect(source).not.toContain('data-run-history')
-    // Only the bottom stage strip is gated on a live run.
-    const stripAt = source.indexOf('<StageStrip')
-    expect(stripAt).toBeGreaterThan(-1)
-    const before = source.slice(0, stripAt)
-    expect(before).toContain('!isHistory(run.state)')
-    expect((source.match(/isHistory\(/g) ?? []).length).toBe(2)
+  it('the task area splits on the run state: history keeps the list, a live run draws the graph', () => {
+    expect(source).toContain('const history = isHistory(run.state)')
+    expect(source).not.toContain('<StageStrip')
+    const tasksAt = source.indexOf('data-run-section="tasks"')
+    const section = source.slice(tasksAt, source.indexOf('</section>', tasksAt))
+    const splitAt = section.indexOf('{history ? (')
+    expect(splitAt).toBeGreaterThan(-1)
+    const listAt = section.indexOf('<RunTaskList')
+    const graphAt = section.indexOf('<RunFlowGraph')
+    expect(listAt).toBeGreaterThan(splitAt)
+    expect(graphAt).toBeGreaterThan(listAt)
+    expect(section.slice(listAt, graphAt)).toContain(') : (')
+    expect(source.indexOf('data-run-task-detail')).toBeGreaterThan(source.indexOf('</section>', tasksAt))
+  })
+
+  it('running keeps the graph, the picked task wiring and the task detail', () => {
+    expect(source).toContain('<RunFlowGraph')
+    expect(source).toContain('onPick={onPickTask}')
+    expect(source).toContain('<TaskDetail')
+    expect(source).toContain('variant="workbench"')
+    expect(source).toContain("t('bu.panel.run.pickTask')")
+  })
+
+  it('passes current and active task to the graph', () => {
+    const start = source.indexOf('<RunFlowGraph')
+    const graph = source.slice(start, source.indexOf('/>', start))
+    expect(graph).toContain('tasks={tasks}')
+    expect(graph).toContain('titleByKey={titleByKey}')
+    expect(graph).toContain('spec={instance?.version?.spec}')
+    expect(graph).toContain('currentId={current?.id}')
+    expect(graph).toContain('activeId={activeTask}')
+    expect(graph).toContain('onPick={onPickTask}')
   })
 
   it('field labels are unconditional and identical', () => {
@@ -43,14 +66,6 @@ describe('workbench run detail', () => {
     expect(source).toContain("t('bu.panel.run.field.lastActivity')")
     expect(source).toContain("t('bu.task.none')")
     expect(source).toContain('return text === \'—\' ? none : text')
-  })
-
-  it('running keeps the stage strip and task detail', () => {
-    expect(source).toContain('<StageStrip')
-    expect(source).toContain('onPick={onPickTask}')
-    expect(source).toContain('<TaskDetail')
-    expect(source).toContain('variant="workbench"')
-    expect(source).toContain("t('bu.panel.run.pickTask')")
   })
 })
 

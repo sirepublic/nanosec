@@ -7,8 +7,8 @@ import { runFlowLabel } from '../../lib/buDisplay'
 import type { RunRow } from '../../lib/buFixtures'
 import { isHistory, runBadge } from '../../lib/panelTasks'
 import type { UiKit } from '../SelectField'
-import { StageStrip } from './StageStrip'
 import { TaskDetail } from '../TaskDetail'
+import { RunFlowGraph } from './RunFlowGraph'
 import { RunTaskList } from './RunTaskList'
 
 type Props = {
@@ -25,10 +25,10 @@ type Props = {
   t: (key: string, options?: Record<string, unknown>) => string
 }
 
-// One skeleton for every run state: title, status bar, field grid, task list
-// and this task's detail. Finished and cancelled runs differ only in the badge,
-// the time value and the missing bottom stage strip — the section order and
-// the field labels are the same, so the two details read as one screen.
+// One skeleton for every run state: title, status bar, field grid, the task
+// area and this task's detail. A running run draws its tasks as a graph in the
+// task area; finished and cancelled runs keep the task list. The section order
+// and the field labels are the same, so the two details read as one screen.
 export function RunDetail({
   ctx, ui, run, instance, tasks, titleByKey, current, activeTask, onPickTask, onChanged, t,
 }: Props) {
@@ -86,17 +86,29 @@ export function RunDetail({
         </dl>
         <section data-run-section="tasks">
           <h3 className="pb-1 text-xs font-medium text-muted-foreground">{t('bu.panel.run.section.tasks')}</h3>
-          <RunTaskList
-            ctx={ctx}
-            ui={ui}
-            tasks={tasks}
-            titleByKey={titleByKey}
-            currentId={current?.id}
-            activeId={activeTask}
-            workflowId={instance?.workflow?.id}
-            onPick={onPickTask}
-            t={t}
-          />
+          {history ? (
+            <RunTaskList
+              ctx={ctx}
+              ui={ui}
+              tasks={tasks}
+              titleByKey={titleByKey}
+              currentId={current?.id}
+              activeId={activeTask}
+              workflowId={instance?.workflow?.id}
+              onPick={onPickTask}
+              t={t}
+            />
+          ) : (
+            <RunFlowGraph
+              tasks={tasks}
+              titleByKey={titleByKey}
+              spec={instance?.version?.spec}
+              currentId={current?.id}
+              activeId={activeTask}
+              onPick={onPickTask}
+              t={t}
+            />
+          )}
         </section>
         <section data-run-task-detail="">
           {activeRunTask ? (
@@ -107,16 +119,6 @@ export function RunDetail({
           )}
         </section>
       </div>
-      {!isHistory(run.state) ? (
-        <StageStrip
-          tasks={tasks}
-          titleByKey={titleByKey}
-          currentId={current?.id}
-          selectedId={activeTask}
-          onPick={onPickTask}
-          t={t}
-        />
-      ) : null}
     </div>
   )
 }

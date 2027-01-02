@@ -170,14 +170,25 @@ describe('workbench todo and run controls', () => {
     expect(source).not.toContain('task.title || task.id')
   })
 
-  it('run detail hands the stage and the task to the shared RunDetail', () => {
+  it('run detail hands the task to the shared RunDetail and the graph picks through it', () => {
     expect(source).toContain('<RunDetail')
     expect(source).toContain('onPickTask={setPickedTask}')
     expect(source).toContain('activeTask={activeTask}')
     expect(source).toContain('current={current}')
     const detail = read('../components/workbench/RunDetail.tsx')
-    expect(detail).toContain('<StageStrip')
+    expect(detail).toContain('<RunFlowGraph')
     expect(detail).toContain('onPick={onPickTask}')
+    expect(detail).not.toContain('<StageStrip')
+  })
+
+  it('picked task survives a poll', () => {
+    const pollAt = source.indexOf('useVisiblePoll(() => {')
+    expect(pollAt).toBeGreaterThan(-1)
+    const poll = source.slice(pollAt, source.indexOf('}, 5000)', pollAt))
+    expect(poll).toContain('instance.reload()')
+    expect(poll).not.toContain('setPickedTask')
+    const resetAt = source.indexOf("setPickedTask('')")
+    expect(source.slice(resetAt - 60, resetAt + 20)).toContain('useEffect')
   })
 
   it('workbench passes variant workbench from the detail', () => {

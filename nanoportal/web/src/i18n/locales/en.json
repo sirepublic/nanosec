@@ -1743,16 +1743,20 @@
           "tasks": "Tasks"
         },
         "pickTask": "Pick a task above to see its detail",
-        "endedAt": "Ended {{at}}"
+        "endedAt": "Ended {{at}}",
+        "graph": {
+          "label": "Flow graph"
+        },
+        "node": {
+          "current": "Current",
+          "selected": "Selected"
+        }
       },
       "sort": {
         "label": "Sort"
       },
       "selectTodo": "Pick a todo on the left",
       "pickTask": "Pick a task above to see its detail; current: {{key}} {{state}}",
-      "stage": {
-        "label": "Stages"
-      },
       "task": {
         "untitled": "Untitled"
       }
