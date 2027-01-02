@@ -45,7 +45,7 @@ export function TodoFilterPopover({ ui, todo, onTodo, t }: Props) {
               <button
                 key={status}
                 type="button"
-                data-todo-status-multi=""
+                data-todo-status-multi={status}
                 aria-pressed={todo.state.includes(status)}
                 onClick={() => onTodo({ state: toggleValue(todo.state, status) })}
                 className={todo.state.includes(status) ? CHIP_ON : CHIP_OFF}

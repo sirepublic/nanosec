@@ -23,7 +23,8 @@ describe('workbench todo filter popover', () => {
 
   it('status is a multi-select union of the eight statuses', () => {
     expect(source).toContain('LIST_STATUS_FILTERS.map')
-    expect(source).toContain('data-todo-status-multi')
+    expect(source).not.toContain('data-todo-status-multi=""')
+    expect(source).toContain('data-todo-status-multi={status}')
     expect(source).toContain('aria-pressed={todo.state.includes(status)}')
     expect(source).toContain('onTodo({ state: toggleValue(todo.state, status) })')
     expect(source).toContain('t(`bu.todo.status.${status}`)')
